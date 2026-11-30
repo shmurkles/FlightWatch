@@ -14,7 +14,14 @@ async function api(path, opts = {}) {
   if (!r.ok) throw new Error(body.detail ? (typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail)) : `HTTP ${r.status}`);
   return body;
 }
-const money = (n, cur) => new Intl.NumberFormat("en-US", { style: "currency", currency: (cur || state.currency).toUpperCase(), maximumFractionDigits: 0 }).format(n);
+// Always label the currency (CA$ / US$), the way Google Flights and booking sites do.
+const money = (n, cur) => ((cur || state.currency) === "cad" ? "CA$" : "US$") + Math.round(n).toLocaleString("en-US");
+// The same amount in the other currency, so prices compare at a glance with sites that use it.
+const otherMoney = (n) => {
+  const r = state.result?.meta?.cad_per_usd;
+  if (!r) return "";
+  return state.currency === "cad" ? "≈ " + money(n / r, "usd") : "≈ " + money(n * r, "cad");
+};
 const fmtDate = (iso, opts = { weekday: "short", month: "short", day: "numeric" }) => new Date(iso.slice(0, 10) + "T12:00:00").toLocaleDateString(undefined, opts);
 const fmtTime = (iso) => iso.length > 10 ? iso.slice(11, 16) : "";
 const fmtDur = (m) => m ? `${Math.floor(m / 60)}h ${m % 60 ? (m % 60) + "m" : ""}`.trim() : "";
@@ -326,6 +333,7 @@ function renderResults() {
       </div>
       <div>
         <div class="price">${money(f.price)}${f.price === cheapest ? `<span class="deal-tag">Cheapest</span>` : ""}</div>
+        <div class="alt-cur">${otherMoney(f.price)}</div>
         <div class="deal-row">${dealBadge(f.deal)}</div>
         <div class="actions">
           <a href="${esc(f.google_url)}" target="_blank" rel="noopener">Check on Google Flights</a>

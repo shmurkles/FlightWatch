@@ -42,8 +42,18 @@ def _money(v: float, cur: str | None = None) -> str:
     cur = (cur or _cur).lower()
     if cur == "cad":
         return f"CA${v:,.0f}"
+    if cur == "usd":
+        return f"US${v:,.0f}"   # same labels Google Flights and booking sites use
     sym = CUR_SYMBOL.get(cur)
     return f"{sym}{v:,.0f}" if sym else f"{v:,.0f} {cur.upper()}"
+
+
+def _other(v: float) -> str:
+    """The same amount in the other currency, e.g. "≈ US$296", for comparing with sites that use it."""
+    import fx
+    if _cur == "cad":
+        return "≈ " + _money(fx.to_usd(v, "cad"), "usd")
+    return "≈ " + _money(fx.from_usd(v, "cad"), "cad")
 
 
 # ---------- the GIF ----------------------------------------------------------
@@ -156,7 +166,7 @@ def fare_embed(title: str, fare: dict, airline_name: str, *, previous=None, targ
     headline = "MEGA PRICE ALERT" if mega else "PRICE DROP"
     slots = "🎰🎰🎰" if mega else "🎰"
     fields = [
-        {"name": "💰 Price", "value": f"# {_money(price)}", "inline": True},
+        {"name": "💰 Price", "value": f"# {_money(price)}\n-# {_other(price)}", "inline": True},
         {"name": "✈️ Airline", "value": airline_name or fare["airline"] or "?", "inline": True},
         {"name": "🛬 Stops", "value": stops, "inline": True},
     ]

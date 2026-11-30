@@ -1,5 +1,6 @@
 """Turns a search form into API calls, then merges, filters and sorts the fares."""
 import asyncio
+import re
 from datetime import date, datetime, timedelta
 from urllib.parse import quote
 
@@ -8,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 
 import config
 import deals
+import fx
 import gflights
 import tp
 
@@ -60,6 +62,14 @@ def google_flights_url(f: dict) -> str:
     else:
         q += " one way"
     return "https://www.google.com/travel/flights?q=" + quote(q)
+
+
+def with_currency(url: str | None, cur: str) -> str | None:
+    """Make a Google Flights link open in the same currency as the app (curr=CAD / curr=USD)."""
+    if not url or "google.com/travel/flights" not in url:
+        return url
+    url = re.sub(r"([?&])curr=[A-Za-z]{3}&?", r"\1", url).rstrip("&?")
+    return url + ("&" if "?" in url else "?") + "curr=" + cur.upper()
 
 
 def _normalise(raw: dict) -> dict | None:
@@ -232,6 +242,7 @@ async def run(p: SearchParams, force: bool = False) -> dict:
     fares = filter_and_sort(merged, p)
     for f in merged:
         f["currency"] = p.currency
+        f["google_url"] = with_currency(f["google_url"], p.currency)
     model = deals.score(fares, p.round_trip, p.currency) if fares else {}
 
     # How much data each route actually has for your dates and trip length (ignoring
@@ -267,6 +278,7 @@ async def run(p: SearchParams, force: bool = False) -> dict:
         "meta": {
             "demo": config.DEMO,
             "currency": p.currency,
+            "cad_per_usd": fx.rate("cad"),   # only for the small "≈ other currency" hint
             "api_calls": calls,
             "from_cache": cached,
             "unfiltered": len(merged),

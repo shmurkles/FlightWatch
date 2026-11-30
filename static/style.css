@@ -237,3 +237,5 @@ dialog h3 { margin: 0; letter-spacing: -.02em; }
   background: color-mix(in srgb, var(--warn) 14%, transparent); animation: pop .45s cubic-bezier(.34,1.56,.64,1); }
 .group-head { display: flex; justify-content: space-between; align-items: baseline; margin: 14px 4px 2px; font-size: 18px; letter-spacing: -.02em; }
 .group-head:first-child { margin-top: 0; }
+
+.alt-cur { font-size: 12px; color: var(--muted); margin-top: 2px; }
