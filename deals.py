@@ -26,6 +26,7 @@ import time
 from datetime import date, datetime, timedelta
 
 import db
+import fx
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS obs (
@@ -59,15 +60,16 @@ def _trip(round_trip: bool) -> str:
 
 # ---------- recording -------------------------------------------------------
 
-def record_fares(fares: list[dict], round_trip: bool) -> None:
-    """Keep the cheapest price seen today for each route, date pair and source."""
+def record_fares(fares: list[dict], round_trip: bool, currency: str = "usd") -> None:
+    """Keep the cheapest price seen today for each route, date pair and source (stored in USD)."""
     today = date.today().isoformat()
     best: dict = {}
     for f in fares:
         o, d = f["pair"]
         key = (o, d, _trip(round_trip), f["departure_at"][:10], (f["return_at"] or "")[:10], today, f["source"])
-        if key not in best or f["price"] < best[key]:
-            best[key] = f["price"]
+        usd = fx.to_usd(f["price"], currency)
+        if key not in best or usd < best[key]:
+            best[key] = usd
     if not best:
         return
     with db.connect() as c:
@@ -80,9 +82,13 @@ def record_fares(fares: list[dict], round_trip: bool) -> None:
             )
 
 
-def record_google(o: str, d: str, round_trip: bool, dep: date, ret: date | None, insight: dict) -> None:
+def record_google(o: str, d: str, round_trip: bool, dep: date, ret: date | None, insight: dict,
+                  currency: str = "usd") -> None:
     if not insight or not insight.get("lo") or not insight.get("hi"):
         return
+    conv = lambda v: fx.to_usd(v, currency) if v else v   # history is kept in USD
+    insight = {**insight, "lo": conv(insight["lo"]), "hi": conv(insight["hi"]), "typical": conv(insight.get("typical")),
+               "current": conv(insight.get("current")), "history": [[t, conv(p)] for t, p in insight.get("history") or []]}
     typical = insight.get("typical") or (insight["lo"] + insight["hi"]) / 2
     with db.connect() as c:
         c.execute(
@@ -230,8 +236,9 @@ def _phi(z: float) -> float:
     return 0.5 * (1 + math.erf(z / math.sqrt(2)))
 
 
-def score(fares: list[dict], round_trip: bool) -> dict:
-    """Adds f["deal"] to each fare. Returns a summary per route."""
+def score(fares: list[dict], round_trip: bool, currency: str = "usd") -> dict:
+    """Adds f["deal"] to each fare ("expected" in `currency`). Returns a summary per route."""
+    rate = fx.rate(currency)
     today = date.today()
     by_pair: dict = {}
     for f in fares:
@@ -253,12 +260,12 @@ def score(fares: list[dict], round_trip: bool) -> dict:
             g = m["google"].get((dep.isoformat(), ret_key))
             sigma = m["sigma"]
             if g:
-                expected, basis = g["typical"], "google"
+                expected, basis = g["typical"] * rate, "google"
                 if g["lo"] and g["hi"] and g["hi"] > g["lo"]:
                     sigma = max(0.06, (math.log(g["hi"]) - math.log(g["lo"])) / 2.56)
             elif m["coef"]:
                 x = _features(dep, f["nights"], (dep - today).days)
-                expected, basis = math.exp(sum(c * v for c, v in zip(m["coef"], x))), "model"
+                expected, basis = math.exp(sum(c * v for c, v in zip(m["coef"], x))) * rate, "model"
             elif window_median:
                 expected, basis = window_median, "window"
             else:

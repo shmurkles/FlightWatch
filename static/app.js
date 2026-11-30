@@ -14,7 +14,7 @@ async function api(path, opts = {}) {
   if (!r.ok) throw new Error(body.detail ? (typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail)) : `HTTP ${r.status}`);
   return body;
 }
-const money = (n) => new Intl.NumberFormat(undefined, { style: "currency", currency: state.currency.toUpperCase(), maximumFractionDigits: 0 }).format(n);
+const money = (n, cur) => new Intl.NumberFormat("en-US", { style: "currency", currency: (cur || state.currency).toUpperCase(), maximumFractionDigits: 0 }).format(n);
 const fmtDate = (iso, opts = { weekday: "short", month: "short", day: "numeric" }) => new Date(iso.slice(0, 10) + "T12:00:00").toLocaleDateString(undefined, opts);
 const fmtTime = (iso) => iso.length > 10 ? iso.slice(11, 16) : "";
 const fmtDur = (m) => m ? `${Math.floor(m / 60)}h ${m % 60 ? (m % 60) + "m" : ""}`.trim() : "";
@@ -93,7 +93,7 @@ function params() {
     date_from: $("#date_from").value, date_to: $("#date_to").value,
     min_nights: +$("#min_nights").value || 0, max_nights: +$("#max_nights").value || 0,
     max_stops: stops === "" ? null : +stops,
-    airlines: state.airlines, sort: $("#sort").value,
+    airlines: state.airlines, sort: $("#sort").value, currency: $("#currency").value,
     google_fill: !$("#google_fill_label").hidden && $("#google_fill").checked,
   };
 }
@@ -104,7 +104,8 @@ function applyParams(p) {
   if (p.date_from) $("#date_from").value = p.date_from;
   if (p.date_to) $("#date_to").value = p.date_to;
   $("#min_nights").value = p.min_nights ?? 5; $("#max_nights").value = p.max_nights ?? 9;
-  $("#max_stops").value = p.max_stops ?? ""; $("#sort").value = p.sort || "price";
+  $("#max_stops").value = p.max_stops ?? ""; $("#sort").value = p.sort || "destination";
+  if (p.currency) { $("#currency").value = p.currency; state.currency = p.currency; }
   $("#google_fill").checked = !!p.google_fill;
   renderChips("origins"); renderChips("destinations"); syncTripType();
 }
@@ -138,10 +139,10 @@ async function runSearch() {
     if (p.google_fill && m.google_available) src += ` · Google Flights: ${g.searched + g.from_cache} days checked, ${g.fares} fares`;
     if (g.error) src += ` · Google error: ${g.error}`;
     status(res.total ? `${res.total} fares match · ${src}. Prices are cached from recent searches, so confirm before booking.`
-      : res.relaxed ? `No fares match every filter, so the closest matches are shown below · ${src}.`
-      : `No prices found for these dates yet · ${src}. Try a wider window, or tick "Fill empty days from Google".`);
+      : res.relaxed ? `Nothing matches your ${res.relaxed.loosened.join(" and ")} filter · ${src}.`
+      : `No prices found for these routes and dates · ${src}.`);
     $("#filters").hidden = false;
-    renderAirlineMenu(); renderCalendar(); renderResults();
+    renderAirlineMenu(); renderCalendar(); renderResults(); renderCoverage(p);
     if (res.total) confetti(70);
   } catch (e) {
     if (seq === searchSeq) { stopProgress(); status(e.message, "error"); }
@@ -264,6 +265,25 @@ function dealBadge(d) {
   return `<span class="deal deal-${d.level}">${dealText(d)} <span class="deal-base">(${money(d.expected)})</span></span>`;
 }
 
+function renderCoverage(p) {
+  const box = $("#coverage");
+  const cov = state.result?.coverage || [];
+  const empty = cov.filter((c) => c.fares === 0);
+  const thin = cov.filter((c) => c.fares > 0 && c.days < 5);
+  if (!empty.length && !thin.length) { box.hidden = true; return; }
+  const names = (list) => list.map((c) => `<b>${esc(c.origin)} → ${esc(c.destination)}</b>`).join(", ");
+  const canGoogle = !$("#google_fill_label").hidden && !p.google_fill;
+  const mins = Math.max(1, Math.ceil((empty.length + thin.length) * state.googleMax * (state.googleDelay + 1.5) / 60));
+  box.innerHTML =
+    (empty.length ? `<div>No cached prices at all for ${names(empty)}. Aviasales only knows routes its own users searched recently, and nobody has searched these.</div>` : "") +
+    (thin.length ? `<div>Only a few days have prices for ${names(thin)}.</div>` : "") +
+    (canGoogle ? `<button type="button" class="primary" id="cov_google">Check Google Flights for these (≈${mins} min)</button>
+       <span class="muted small">Or add a watch: watches fill these from Google in the background.</span>`
+      : p.google_fill ? `<div class="muted small">Google was checked too (${state.googleMax} days per route per search). Add a watch to keep filling the rest in the background.</div>` : "");
+  box.hidden = false;
+  $("#cov_google")?.addEventListener("click", () => { $("#google_fill").checked = true; runSearch(); });
+}
+
 function renderResults() {
   const box = $("#results");
   let fares = state.result?.fares || [];
@@ -283,8 +303,21 @@ function renderResults() {
   const airlineName = (f) => state.airlineNames[f.airline] || (f.airline_names || []).join(" + ") || f.airline;
   const cheapest = Math.min(...fares.map((f) => f.price));
   const relaxNote = box.dataset.relaxed
-    ? `<div class="relaxed-note">No fares match all your filters. Here are the cheapest ones without the <b>${esc(relaxed.loosened.join(", "))}</b> filter${relaxed.loosened.length > 1 ? "s" : ""}:</div>` : "";
-  box.innerHTML = relaxNote + fares.slice(0, state.shown).map((f, i) => `
+    ? `<div class="relaxed-note">There are flights for your dates and trip length, but none match your <b>${esc(relaxed.loosened.join(" and "))}</b> filter. Here's what that filter is hiding:</div>` : "";
+  const grouped = $("#sort").value === "destination";
+  const groupInfo = {};
+  if (grouped) for (const f of fares) {
+    const g = (groupInfo[f.pair[1]] ||= { n: 0, min: Infinity });
+    g.n++; g.min = Math.min(g.min, f.price);
+  }
+  let lastGroup = null;
+  const header = (f) => {
+    if (!grouped || f.pair[1] === lastGroup) return "";
+    lastGroup = f.pair[1];
+    const g = groupInfo[lastGroup];
+    return `<h3 class="group-head"><span>→ ${esc(lastGroup)}</span><span class="muted">${g.n} fare${g.n > 1 ? "s" : ""} · from ${money(g.min)}</span></h3>`;
+  };
+  box.innerHTML = relaxNote + fares.slice(0, state.shown).map((f, i) => header(f) + `
     <article class="fare${f.price === cheapest ? " top" : ""}" style="--i:${Math.min(i, 20)}">
       <div class="legs">
         ${leg(f.departure_at, f.origin, f.destination, f.stops_out, f.duration_to)}
@@ -344,7 +377,7 @@ async function loadWatches() {
             <option value="all" ${w.sensitivity === "all" ? "selected" : ""}>Every big price move</option>
           </select></label>
         ${(w.events || []).length ? `<ul class="events">${w.events.map((e) => `<li><span class="ev ev-${esc(e.kind)}">${esc({ new_low: "new low", deal: "deal", move: "move" }[e.kind] || e.kind)}</span> ${esc(e.text)} <span class="muted">· ${esc(new Date(e.at * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))}</span></li>`).join("")}</ul>` : ""}</div>
-      <div><div class="best">${w.best_price != null ? money(w.best_price) : "—"}</div>
+      <div><div class="best">${w.best_price != null ? money(w.best_price, p.currency || "usd") : "—"}</div>
         <svg class="spark" data-spark="${w.id}" viewBox="0 0 140 28"></svg>
         <div class="btns"><button type="button" class="link" data-act="load">Open</button><button type="button" class="link" data-act="check">Check now</button><button type="button" class="link" data-act="del">Delete</button></div></div>
     </div>`;
@@ -392,10 +425,13 @@ async function init() {
   const today = new Date(); const later = new Date(); later.setMonth(later.getMonth() + 3);
   $("#date_from").value = isoDay(today); $("#date_to").value = isoDay(later);
   const saved = JSON.parse(localStorage.getItem("fw.params") || "null");
+  if (saved && !localStorage.getItem("fw.grouped")) { saved.sort = "destination"; localStorage.setItem("fw.grouped", "1"); }
   if (saved) applyParams(saved); else syncTripType();
 
   const [st, names] = await Promise.all([api("/api/status"), api("/api/airlines").catch(() => ({}))]);
-  state.currency = st.currency; state.airlineNames = names;
+  state.airlineNames = names;
+  if (!saved?.currency) { state.currency = st.currency; $("#currency").value = st.currency; }
+  $("#currency").onchange = () => { state.currency = $("#currency").value; if (state.result) runSearch(); };
   state.googleMax = st.google_max_searches; state.googleDelay = st.google_delay_seconds;
   $("#google_fill_label").hidden = !st.google;
   $("#google_fill").onchange = runSearch;

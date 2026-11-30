@@ -62,13 +62,13 @@ def _bool(v: bool) -> str:
 
 async def fetch_route_month(
     client, origin, destination, month, *, round_trip, return_months, direct,
-    min_nights, max_nights, force,
+    min_nights, max_nights, force, currency=None,
 ) -> tuple[list[dict], int, int]:
     """All fares the API has for one route and departure month. Returns (fares, calls, cached)."""
     common = {
         "origin": origin,
         "destination": destination,
-        "currency": config.CURRENCY,
+        "currency": (currency or config.CURRENCY).lower(),
         "market": config.MARKET,
         "direct": _bool(direct) if direct else None,
     }

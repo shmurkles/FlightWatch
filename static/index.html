@@ -42,6 +42,7 @@
           </select>
         </div>
         <span class="pill-muted">Economy · 1 adult</span>
+        <div class="seg"><select id="currency" aria-label="Currency"><option value="usd">USD $</option><option value="cad">CAD $</option></select></div>
       </div>
 
       <div class="row places">
@@ -90,6 +91,7 @@
         <div id="airlines_menu" class="menu" hidden></div>
       </div>
       <select id="sort" aria-label="Sort by">
+        <option value="destination">Group: destination, then date</option>
         <option value="price">Sort: cheapest</option>
         <option value="stops">Sort: fewest stops</option>
         <option value="duration">Sort: shortest</option>
@@ -109,6 +111,8 @@
     </section>
 
     <section id="status" class="status" hidden></section>
+
+    <section id="coverage" class="coverage" hidden></section>
 
     <section id="calendar_card" class="card" hidden>
       <div class="card-head">

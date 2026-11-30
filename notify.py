@@ -35,9 +35,15 @@ def _stops(n) -> str:
     return "nonstop" if n == 0 else f"{n} stop" + ("s" if n > 1 else "")
 
 
-def _money(v: float) -> str:
-    sym = CUR_SYMBOL.get(config.CURRENCY)
-    return f"{sym}{v:,.0f}" if sym else f"{v:,.0f} {config.CURRENCY.upper()}"
+_cur = config.CURRENCY
+
+
+def _money(v: float, cur: str | None = None) -> str:
+    cur = (cur or _cur).lower()
+    if cur == "cad":
+        return f"CA${v:,.0f}"
+    sym = CUR_SYMBOL.get(cur)
+    return f"{sym}{v:,.0f}" if sym else f"{v:,.0f} {cur.upper()}"
 
 
 # ---------- the GIF ----------------------------------------------------------
@@ -141,6 +147,8 @@ def fare_embed(title: str, fare: dict, airline_name: str, *, previous=None, targ
     stops = _stops(fare["stops_out"])
     if fare.get("return_at"):
         stops += f" out · {_stops(fare.get('stops_back'))} back"
+    global _cur
+    _cur = fare.get("currency") or config.CURRENCY   # all amounts in this embed use the fare's currency
     price = fare["price"]
     deal = fare.get("deal") or {}
     drop = (previous - price) / previous * 100 if previous else None
@@ -175,7 +183,9 @@ def fare_embed(title: str, fare: dict, airline_name: str, *, previous=None, targ
     }
 
 
-def moves_embed(watch_name: str, moves: list[dict]) -> dict:
+def moves_embed(watch_name: str, moves: list[dict], cur: str | None = None) -> dict:
+    global _cur
+    _cur = cur or config.CURRENCY
     lines = []
     for m in sorted(moves, key=lambda m: m["new"] - m["old"]):
         pct = (m["new"] - m["old"]) / m["old"]

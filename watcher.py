@@ -96,7 +96,7 @@ async def check_watch(w: dict, *, force: bool = True, send: bool = True) -> dict
             embeds.append(notify.fare_embed(title, f, names.get(f["airline"], ""),
                                             previous=prev_best if kind == "new_low" else None))
         if moves:
-            embeds.append(notify.moves_embed(w["name"], moves))
+            embeds.append(notify.moves_embed(w["name"], moves, params.currency))
         try:
             await notify.send("", embeds)
             for prio, kind, f, note in events:
@@ -171,7 +171,7 @@ async def _trickle_once() -> None:
     candidates.sort(key=lambda c: (c[3], c[0], c[1]))
     for o, d, rt, day, nights in candidates[:budget]:
         ret = day + timedelta(days=nights) if rt else None
-        fares, insight, _ = await gflights.search_day(o, d, day, ret, [], None, force=True)
+        fares, insight, _ = await gflights.search_day(o, d, day, ret, [], None, force=True, currency="usd")
         _trickle_count["n"] += 1
         if insight:
             deals.record_google(o, d, rt, day, ret, insight)

@@ -23,7 +23,7 @@ _load_dotenv()
 
 TOKEN = os.environ.get("TRAVELPAYOUTS_TOKEN", "").strip()
 DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
-CURRENCY = os.environ.get("CURRENCY", "usd").lower()
+CURRENCY = os.environ.get("CURRENCY", "cad").lower()
 MARKET = os.environ.get("MARKET", "us").lower()
 CHECK_INTERVAL_HOURS = float(os.environ.get("CHECK_INTERVAL_HOURS", "6"))
 CACHE_MINUTES = float(os.environ.get("CACHE_MINUTES", "120"))

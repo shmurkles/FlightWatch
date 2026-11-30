@@ -24,6 +24,7 @@ class SearchParams(BaseModel):
     airlines: list[str] = []                 # IATA codes to keep; empty = all
     sort: str = "price"                      # price | stops | duration | departure
     google_fill: bool = False                # also ask Google Flights about empty days (slow)
+    currency: str = Field(default_factory=lambda: config.CURRENCY, pattern="^(usd|cad)$")
 
     @field_validator("origins", "destinations", "airlines")
     @classmethod
@@ -100,6 +101,8 @@ SORTS = {
     "stops": lambda f: (f["total_stops"], f["price"]),
     "duration": lambda f: (f["duration"] or 10**6, f["price"]),
     "departure": lambda f: (f["departure_at"], f["price"]),
+    # Grouped view: each destination you asked for, then by departure date.
+    "destination": lambda f: (f["pair"][1], f["departure_at"][:10], f["price"]),
 }
 
 
@@ -174,7 +177,7 @@ async def run(p: SearchParams, force: bool = False) -> dict:
                         jobs.append(tp.fetch_route_month(
                             client, o, d, m, round_trip=p.round_trip, return_months=return_months,
                             direct=direct, min_nights=p.min_nights, max_nights=p.max_nights,
-                            force=force))
+                            force=force, currency=p.currency))
             for (o, d), (fares, n, c) in zip(pairs, await asyncio.gather(*jobs)):
                 for r in fares:
                     r["_pair"] = (o, d)
@@ -205,13 +208,13 @@ async def run(p: SearchParams, force: bool = False) -> dict:
                     ret = dep + timedelta(days=nights) if p.round_trip else None
                     try:
                         found, insight, was_cached = await gflights.search_day(
-                            o, d, dep, ret, p.airlines, p.max_stops, force)
+                            o, d, dep, ret, p.airlines, p.max_stops, force, currency=p.currency)
                     except Exception as e:
                         google["error"] = f"{type(e).__name__}: {e}"[:200]
                         break
                     google["searched" if not was_cached else "from_cache"] += 1
                     if insight and unfiltered and not was_cached:
-                        deals.record_google(o, d, p.round_trip, dep, ret, insight)
+                        deals.record_google(o, d, p.round_trip, dep, ret, insight, p.currency)
                         google["typicals"] += 1
                     for r in found:
                         r["_pair"] = (o, d)
@@ -222,38 +225,48 @@ async def run(p: SearchParams, force: bool = False) -> dict:
     if not config.DEMO:
         try:
             deals.record_fares(filter_and_sort(merged, p.model_copy(update={"airlines": [], "max_stops": None})),
-                               p.round_trip)
+                               p.round_trip, p.currency)
         except Exception as e:  # history is a bonus; never fail a search over it
             google["history_error"] = str(e)[:200]
 
     fares = filter_and_sort(merged, p)
-    model = deals.score(fares, p.round_trip) if fares else {}
+    for f in merged:
+        f["currency"] = p.currency
+    model = deals.score(fares, p.round_trip, p.currency) if fares else {}
 
-    # Nothing matched every filter: show the cheapest fares we'd get by loosening them.
+    # How much data each route actually has for your dates and trip length (ignoring
+    # airline/stops filters), so "no results" can say which routes are empty.
+    base = filter_and_sort(merged, p.model_copy(update={"airlines": [], "max_stops": None}))
+    coverage = []
+    for o in p.origins:
+        for d in p.destinations:
+            if o == d:
+                continue
+            mine = [f for f in base if tuple(f["pair"]) == (o, d)]
+            coverage.append({"origin": o, "destination": d, "fares": len(mine),
+                             "days": len({f["departure_at"][:10] for f in mine}),
+                             "cheapest": min((f["price"] for f in mine), default=None)})
+
+    # Your airline/stops filters removed everything: show what those filters hid.
+    # (Dates and trip length are never loosened: those are what you asked for.)
     relaxed = None
-    if not fares and merged:
-        steps = [("airlines", {"airlines": []}), ("stops", {"max_stops": None}),
-                 ("trip length", {"min_nights": 0, "max_nights": 60})]
-        loosened, update = [], {}
-        for name, upd in steps:
-            update.update(upd)
-            loosened.append(name)
-            alt = filter_and_sort(merged, p.model_copy(update={**update, "sort": "price"}))
-            if alt:
-                deals.score(alt, p.round_trip)
-                relaxed = {"loosened": loosened, "fares": alt[:10], "total": len(alt)}
-                break
+    if not fares and base and (p.airlines or p.max_stops is not None):
+        loosened = (["airline"] if p.airlines else []) + (["stops"] if p.max_stops is not None else [])
+        alt = sorted(base, key=SORTS["price"])
+        deals.score(alt, p.round_trip, p.currency)
+        relaxed = {"loosened": loosened, "fares": alt[:20], "total": len(alt)}
 
     return {
         "fares": fares[:500],
         "total": len(fares),
         "calendar": calendar(fares),
         "relaxed": relaxed,
+        "coverage": coverage,
         "model": model,
         "airlines_found": sorted({f["airline"] for f in merged if f["airline"]}),
         "meta": {
             "demo": config.DEMO,
-            "currency": config.CURRENCY,
+            "currency": p.currency,
             "api_calls": calls,
             "from_cache": cached,
             "unfiltered": len(merged),

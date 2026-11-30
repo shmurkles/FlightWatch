@@ -48,14 +48,14 @@ def enabled() -> bool:
     return AVAILABLE and config.GOOGLE_FILL and not config.DEMO
 
 
-def _search_sync(origin, destination, dep: date, ret: date | None, airlines, max_stops):
+def _search_sync(origin, destination, dep: date, ret: date | None, airlines, max_stops, currency):
     legs = [FlightQuery(date=dep.isoformat(), from_airport=origin, to_airport=destination,
                         airlines=airlines or None)]
     if ret:
         legs.append(FlightQuery(date=ret.isoformat(), from_airport=destination,
                                 to_airport=origin, airlines=airlines or None))
     q = create_query(flights=legs, trip="round-trip" if ret else "one-way",
-                     passengers=Passengers(adults=1), currency=config.CURRENCY.upper(),
+                     passengers=Passengers(adults=1), currency=currency.upper(),
                      language="en", max_stops=max_stops)
     html = fetch_flights_html(q)
     low = html[:20000].lower()
@@ -131,9 +131,10 @@ def _insight(js: str) -> dict | None:
         return None
 
 
-async def search_day(origin, destination, dep: date, ret: date | None, airlines, max_stops, force):
-    """Returns (fares, insight, was_cached)."""
-    key = "google2?" + json.dumps([origin, destination, dep.isoformat(),
+async def search_day(origin, destination, dep: date, ret: date | None, airlines, max_stops, force, currency=None):
+    """Returns (fares, insight, was_cached). Prices and insight are in `currency`."""
+    currency = (currency or config.CURRENCY).lower()
+    key = "google3?" + json.dumps([currency, origin, destination, dep.isoformat(),
                                    ret.isoformat() if ret else None, sorted(airlines or []), max_stops])
     if not force:
         cached = db.cache_get(key, config.CACHE_MINUTES * 60)
@@ -149,7 +150,7 @@ async def search_day(origin, destination, dep: date, ret: date | None, airlines,
         if wait > 0:
             await asyncio.sleep(wait)
         try:
-            res = await asyncio.to_thread(_search_sync, origin, destination, dep, ret, airlines, max_stops)
+            res = await asyncio.to_thread(_search_sync, origin, destination, dep, ret, airlines, max_stops, currency)
         except GoogleBlocked as e:
             health.fail("google_block", str(e))
             raise
