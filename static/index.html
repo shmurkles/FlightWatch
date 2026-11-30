@@ -28,11 +28,24 @@
 
   <section class="hero">
     <canvas id="waves" class="hero__waves" aria-hidden="true"></canvas>
-    <h1 class="hero__title bounce-in">Find the <span class="hl">cheapest</span><br>window to fly</h1>
-    <p class="hero__sub bounce-in" style="--d: 120ms">Pick your airports and a date range. We'll find the days that are actually cheap.</p>
+    <h1 class="hero__title bounce-in">Get pinged when your<br>flights get <span class="hl">cheap</span></h1>
+    <p class="hero__sub bounce-in" style="--d: 120ms">Watch the routes you care about. Your Pi checks prices all day and sends a Discord alert when one drops or a deal shows up.<br><span class="muted">Not a flight search engine: for one-off searches, use Google Flights.</span></p>
   </section>
 
   <main>
+    <section class="card watches-card">
+      <div class="card-head">
+        <h2>🔔 Your watches</h2>
+        <span class="spacer"></span>
+        <button type="button" id="test_discord" class="link">Send test to Discord</button>
+        <button type="button" id="add_watch" class="primary">+ New watch</button>
+      </div>
+      <p class="muted small" id="watch_note"></p>
+      <div id="watches"></div>
+    </section>
+
+    <h2 class="section-title" id="new_watch_title">New watch</h2>
+    <p class="muted small section-sub">1. Pick routes, dates and options &nbsp;·&nbsp; 2. Preview what it sees today (optional) &nbsp;·&nbsp; 3. Start watching. Alerts only fire when prices <i>change</i>.</p>
     <form id="search" class="card search bounce-in" style="--d: 200ms" autocomplete="off">
       <div class="row">
         <div class="seg" role="radiogroup" aria-label="Trip type">
@@ -75,11 +88,13 @@
           </div>
         </div>
         <span class="spacer"></span>
-        <button type="submit" class="primary big">Search flights</button>
+        <button type="submit" class="big secondary">Preview prices</button>
+        <button type="button" id="watch_btn" class="primary big">🔔 Start watching</button>
       </div>
     </form>
 
-    <section id="filters" class="filters" hidden>
+    <section id="filters" class="filters">
+      <span class="muted small">Watch only:</span>
       <select id="max_stops" aria-label="Stops">
         <option value="">Any number of stops</option>
         <option value="0">Nonstop only</option>
@@ -91,7 +106,7 @@
         <div id="airlines_menu" class="menu" hidden></div>
       </div>
       <select id="sort" aria-label="Sort by">
-        <option value="destination">Group: destination, then date</option>
+        <option value="destination">Preview: by destination, then date</option>
         <option value="price">Sort: cheapest</option>
         <option value="stops">Sort: fewest stops</option>
         <option value="duration">Sort: shortest</option>
@@ -100,8 +115,6 @@
       <label class="check" id="google_fill_label" hidden>
         <input type="checkbox" id="google_fill"><span class="switch"></span> Fill empty days from Google <span class="muted">(slower)</span>
       </label>
-      <span class="spacer"></span>
-      <button type="button" id="watch_btn" class="dark">🔔 Watch this search</button>
     </section>
 
     <section id="progress" class="progress card" hidden>
@@ -110,13 +123,14 @@
       <div class="progress__planes" aria-hidden="true"><span>✈</span></div>
     </section>
 
+    <h2 class="section-title" id="preview_title" hidden>Preview: what this watch would see right now</h2>
     <section id="status" class="status" hidden></section>
 
     <section id="coverage" class="coverage" hidden></section>
 
     <section id="calendar_card" class="card" hidden>
       <div class="card-head">
-        <h2>Cheapest by departure date</h2>
+        <h2>Today's cheapest by departure date</h2>
         <button type="button" id="clear_day" class="link" hidden>Show all dates</button>
       </div>
       <div id="calendar" class="calendar"></div>
@@ -124,21 +138,11 @@
 
     <section id="results"></section>
 
-    <section class="card watches-card">
-      <div class="card-head">
-        <h2>🔔 Watches</h2>
-        <span class="spacer"></span>
-        <button type="button" id="test_discord" class="link">Send test to Discord</button>
-        <button type="button" id="add_watch" class="primary">+ Add a watch</button>
-      </div>
-      <p class="muted small" id="watch_note"></p>
-      <div id="watches"></div>
-    </section>
   </main>
 
   <dialog id="watch_dialog">
     <form method="dialog" id="watch_form">
-      <h3>Watch this search</h3>
+      <h3>Start watching</h3>
       <label>Name <input id="watch_name" required maxlength="80"></label>
       <label>Alert me about
         <select id="watch_sensitivity">

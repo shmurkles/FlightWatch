@@ -148,7 +148,7 @@ async function runSearch() {
     status(res.total ? `${res.total} fares match · ${src}. Prices are cached from recent searches, so confirm before booking.`
       : res.relaxed ? `Nothing matches your ${res.relaxed.loosened.join(" and ")} filter · ${src}.`
       : `No prices found for these routes and dates · ${src}.`);
-    $("#filters").hidden = false;
+    $("#filters").hidden = false; $("#preview_title").hidden = false;
     renderAirlineMenu(); renderCalendar(); renderResults(); renderCoverage(p);
     if (res.total) confetti(70);
   } catch (e) {
@@ -367,7 +367,7 @@ async function loadWatches() {
   const box = $("#watches");
   let list;
   try { list = await api("/api/watches"); } catch (e) { box.textContent = e.message; return; }
-  if (!list.length) { box.innerHTML = `<p class="muted small">No watches yet. Run a search, then click "Watch this search".</p>`; return; }
+  if (!list.length) { box.innerHTML = `<p class="muted small">No watches yet. Set one up below: pick routes and dates, then click 🔔 Start watching.</p>`; return; }
   box.innerHTML = list.map((w) => {
     const p = w.params, f = w.best_fare;
     const route = `${p.origins.join("/")} → ${p.destinations.join("/")}`;
@@ -387,7 +387,7 @@ async function loadWatches() {
         ${(w.events || []).length ? `<ul class="events">${w.events.map((e) => `<li><span class="ev ev-${esc(e.kind)}">${esc({ new_low: "new low", deal: "deal", move: "move" }[e.kind] || e.kind)}</span> ${esc(e.text)} <span class="muted">· ${esc(new Date(e.at * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))}</span></li>`).join("")}</ul>` : ""}</div>
       <div><div class="best">${w.best_price != null ? money(w.best_price, p.currency || "usd") : "—"}</div>
         <svg class="spark" data-spark="${w.id}" viewBox="0 0 140 28"></svg>
-        <div class="btns"><button type="button" class="link" data-act="load">Open</button><button type="button" class="link" data-act="check">Check now</button><button type="button" class="link" data-act="del">Delete</button></div></div>
+        <div class="btns"><button type="button" class="link" data-act="load">Preview</button><button type="button" class="link" data-act="check">Check now</button><button type="button" class="link" data-act="del">Delete</button></div></div>
     </div>`;
   }).join("");
   for (const w of list) drawSpark(w.id);
@@ -397,7 +397,7 @@ async function loadWatches() {
       await api(`/api/watches/${id}/sensitivity`, { method: "PUT", body: JSON.stringify({ sensitivity: e.target.value }) });
       status(`${w.name}: alert setting saved.`);
     };
-    row.querySelector('[data-act="load"]').onclick = () => { applyParams(w.params); runSearch(); window.scrollTo({ top: 0, behavior: "smooth" }); };
+    row.querySelector('[data-act="load"]').onclick = () => { applyParams(w.params); runSearch(); $("#preview_title").scrollIntoView({ behavior: "smooth" }); };
     row.querySelector('[data-act="check"]').onclick = async (e) => {
       e.target.disabled = true; e.target.textContent = "Checking…";
       try {
@@ -461,17 +461,17 @@ async function init() {
     try { await api("/api/notify/test", { method: "POST" }); status("Test message sent to Discord."); }
     catch (e) { status(e.message, "error"); }
   };
-  $("#add_watch").onclick = () => {
-    const p = params();
-    if (!p.origins.length || !p.destinations.length || !p.date_from || !p.date_to) {
-      window.scrollTo({ top: $("#search").offsetTop - 80, behavior: "smooth" });
-      $("#search").classList.remove("nudge"); void $("#search").offsetWidth; $("#search").classList.add("nudge");
-      return status("Fill in the route and dates above first (the filters below the form apply too), then click + Add a watch again.", "error");
-    }
-    $("#watch_btn").click();
+  const nudgeForm = () => {
+    $("#new_watch_title").scrollIntoView({ behavior: "smooth" });
+    $("#search").classList.remove("nudge"); void $("#search").offsetWidth; $("#search").classList.add("nudge");
   };
+  $("#add_watch").onclick = () => { nudgeForm(); setTimeout(() => $("#search .chips input").focus(), 400); };
   $("#watch_btn").onclick = () => {
     const p = params();
+    if (!p.origins.length || !p.destinations.length || !p.date_from || !p.date_to) {
+      nudgeForm();
+      return status("Pick at least one origin, one destination and a departure window first.", "error");
+    }
     $("#watch_name").value = `${p.origins.join("/")} → ${p.destinations.join("/")}`;
     $("#watch_sensitivity").value = "deals";
     $("#watch_dialog").showModal();
@@ -481,7 +481,8 @@ async function init() {
     status("Saving the watch and running its first check (this can take a minute)…");
     try {
       await api("/api/watches", { method: "POST", body: JSON.stringify({ name: $("#watch_name").value, params: params(), sensitivity: $("#watch_sensitivity").value }) });
-      status("Watch saved."); confetti(40); loadWatches();
+      status("Watching! You'll get a Discord alert when prices drop."); confetti(40); await loadWatches();
+      $(".watches-card").scrollIntoView({ behavior: "smooth" });
     } catch (e) { status(e.message, "error"); }
   });
   loadWatches();
