@@ -39,9 +39,10 @@ Without a token, the app runs in **demo mode** with made-up prices, so you can t
 
 ### Run it on a Raspberry Pi
 
-Copy this folder to the Pi as `~/flight-watch`. Leave out `.venv` and `data/`; they're rebuilt there. Then:
+Clone the repo on the Pi, then create `.env` there (step 3 above):
 
 ```bash
+git clone https://github.com/shmurkles/FlightWatch.git ~/flight-watch
 cd ~/flight-watch
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
@@ -58,6 +59,12 @@ sudo cp flightwatch.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now flightwatch
 journalctl -u flightwatch -f        # logs
+```
+
+To update the Pi after changes are pushed to GitHub:
+
+```bash
+~/flight-watch/update.sh    # pulls main, installs new requirements if needed, restarts the service
 ```
 
 The app has no login, so keep it on your home network. Don't forward port 8000 on your router.
