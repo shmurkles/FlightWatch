@@ -368,27 +368,47 @@ async function loadWatches() {
   let list;
   try { list = await api("/api/watches"); } catch (e) { box.textContent = e.message; return; }
   if (!list.length) { box.innerHTML = `<p class="muted small">No watches yet. Set one up below: pick routes and dates, then click 🔔 Start watching.</p>`; return; }
-  box.innerHTML = list.map((w) => {
+  box.innerHTML = list.map((w, i) => {
     const p = w.params, f = w.best_fare;
     const route = `${p.origins.join("/")} → ${p.destinations.join("/")}`;
-    const desc = `${p.trip_type === "roundtrip" ? `round trip, ${p.min_nights}–${p.max_nights} nights` : "one way"} · departing ${fmtDate(p.date_from, { month: "short", day: "numeric" })}–${fmtDate(p.date_to, { month: "short", day: "numeric", year: "numeric" })}` +
-      (p.max_stops != null ? ` · ${p.max_stops === 0 ? "nonstop" : "≤" + p.max_stops + " stops"}` : "") + (p.airlines.length ? ` · ${p.airlines.join(", ")}` : "");
-    const checked = w.last_checked ? new Date(w.last_checked * 1000).toLocaleString() : "never";
-    return `<div class="watch" data-id="${w.id}">
-      <div><div class="name">${esc(w.name)} <span class="muted small">${esc(route)}</span></div>
-        <div class="muted small">${esc(desc)}</div>
-        <div class="muted small">Lowest seen: ${f ? `${esc(fmtDate(f.departure_at))}${f.return_at ? " – " + esc(fmtDate(f.return_at)) : ""}, ${esc(state.airlineNames[f.airline] || f.airline)}, ${stopsText(f.max_stops)}${f.deal ? ` · ${dealText(f.deal)}` : ""}` : "nothing yet"} · last checked ${esc(checked)}</div>
-        <label class="sens">Alerts:
+    const day = (d, y) => fmtDate(d, { month: "short", day: "numeric", ...(y ? { year: "numeric" } : {}) });
+    const tags = [
+      `✈ ${p.trip_type === "roundtrip" ? `Round trip · ${p.min_nights}–${p.max_nights} nights` : "One way"}`,
+      `📅 ${day(p.date_from)} – ${day(p.date_to, true)}`,
+      p.max_stops != null ? (p.max_stops === 0 ? "Nonstop only" : `≤ ${p.max_stops} stop${p.max_stops > 1 ? "s" : ""}`) : null,
+      p.airlines.length ? p.airlines.join(", ") : null,
+    ].filter(Boolean);
+    const when = (t) => new Date(t * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    const checked = w.last_checked ? when(w.last_checked) : null;
+    const low = f ? `${fmtDate(f.departure_at)}${f.return_at ? " – " + fmtDate(f.return_at) : ""} · ${state.airlineNames[f.airline] || f.airline} · ${stopsText(f.max_stops)}${f.deal ? ` · ${dealText(f.deal)}` : ""}` : null;
+    const evName = { new_low: "new low", deal: "deal", move: "move" };
+    return `<article class="watch" data-id="${w.id}" style="--i:${i}">
+      <div class="watch__main">
+        <div class="watch__title">${esc(w.name)}</div>
+        ${w.name !== route ? `<div class="watch__route">${esc(route)}</div>` : ""}
+        <div class="tags">${tags.map((t, j) => `<span class="tag" style="--j:${j}">${esc(t)}</span>`).join("")}</div>
+        <div class="watch__status"><span class="dot ${checked ? "on" : ""}"></span>${checked ? `Last checked ${esc(checked)}` : "Waiting for its first check"}${low ? ` · Lowest: ${esc(low)}` : ""}</div>
+        ${(w.events || []).length ? `<ul class="events">${w.events.map((e) => `<li><span class="ev ev-${esc(e.kind)}">${esc(evName[e.kind] || e.kind)}</span> ${esc(e.text)} <span class="muted">· ${esc(when(e.at))}</span></li>`).join("")}</ul>` : ""}
+      </div>
+      <div class="watch__side">
+        <div class="watch__label">Lowest seen</div>
+        <div class="best">${w.best_price != null ? money(w.best_price, p.currency || "usd") : "—"}</div>
+        <svg class="spark" data-spark="${w.id}" viewBox="0 0 140 28"></svg>
+      </div>
+      <div class="watch__foot">
+        <label class="sens">🔔 Alert me about
           <select data-act="sens">
             <option value="deals" ${w.sensitivity === "deals" ? "selected" : ""}>New lows + great deals</option>
             <option value="mega" ${w.sensitivity === "mega" ? "selected" : ""}>Only mega deals</option>
             <option value="all" ${w.sensitivity === "all" ? "selected" : ""}>Every big price move</option>
           </select></label>
-        ${(w.events || []).length ? `<ul class="events">${w.events.map((e) => `<li><span class="ev ev-${esc(e.kind)}">${esc({ new_low: "new low", deal: "deal", move: "move" }[e.kind] || e.kind)}</span> ${esc(e.text)} <span class="muted">· ${esc(new Date(e.at * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))}</span></li>`).join("")}</ul>` : ""}</div>
-      <div><div class="best">${w.best_price != null ? money(w.best_price, p.currency || "usd") : "—"}</div>
-        <svg class="spark" data-spark="${w.id}" viewBox="0 0 140 28"></svg>
-        <div class="btns"><button type="button" class="link" data-act="load">Preview</button><button type="button" class="link" data-act="check">Check now</button><button type="button" class="link" data-act="del">Delete</button></div></div>
-    </div>`;
+        <div class="btns">
+          <button type="button" class="pill" data-act="load">Preview</button>
+          <button type="button" class="pill pill--accent" data-act="check">Check now</button>
+          <button type="button" class="pill pill--danger" data-act="del">Delete</button>
+        </div>
+      </div>
+    </article>`;
   }).join("");
   for (const w of list) drawSpark(w.id);
   box.querySelectorAll(".watch").forEach((row) => {
@@ -444,9 +464,11 @@ async function init() {
   $("#google_fill_label").hidden = !st.google;
   $("#google_fill").onchange = runSearch;
   if (st.demo) { $("#mode").hidden = false; $("#mode").textContent = "Demo mode: no API token set, prices are made up"; }
-  $("#watch_note").textContent = `Watches are re-checked every ${st.check_interval_hours} h while the server runs.` +
-    (st.discord ? " Alerts go to your Discord webhook." : " Set DISCORD_WEBHOOK_URL in .env to get alerts.") +
-    (st.google ? ` Google searches today: ${st.google_used_today} of ${st.google_daily_budget}.` : "");
+  $("#watch_note").innerHTML = [
+    `⏱ Re-checked every ${st.check_interval_hours} h`,
+    st.discord ? "💬 Alerts go to Discord" : "💬 Set DISCORD_WEBHOOK_URL in .env for alerts",
+    st.google ? `🔎 Google searches today: ${st.google_used_today} / ${st.google_daily_budget}` : null,
+  ].filter(Boolean).map((t, i) => `<span style="--i:${i}">${esc(t)}</span>`).join("");
   $("#test_discord").hidden = !st.discord;
 
   $("#search").addEventListener("submit", (e) => { e.preventDefault(); runSearch(); });
@@ -486,5 +508,7 @@ async function init() {
     } catch (e) { status(e.message, "error"); }
   });
   loadWatches();
+  const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } }), { threshold: 0.12 });
+  document.querySelectorAll(".reveal").forEach((el) => io.observe(el));
 }
 init();

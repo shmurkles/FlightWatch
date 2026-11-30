@@ -29,24 +29,25 @@
   <section class="hero">
     <canvas id="waves" class="hero__waves" aria-hidden="true"></canvas>
     <h1 class="hero__title bounce-in">Get pinged when your<br>flights get <span class="hl">cheap</span></h1>
-    <p class="hero__sub bounce-in" style="--d: 120ms">Watch the routes you care about. Your Pi checks prices all day and sends a Discord alert when one drops or a deal shows up.<br><span class="muted">Not a flight search engine: for one-off searches, use Google Flights.</span></p>
+    <p class="hero__sub bounce-in" style="--d: 120ms">Watch the routes you care about. Your Pi checks prices all day and sends a Discord alert when one drops or a deal shows up.</p>
   </section>
 
   <main>
-    <section class="card watches-card">
+    <section class="card watches-card reveal">
       <div class="card-head">
         <h2>🔔 Your watches</h2>
         <span class="spacer"></span>
         <button type="button" id="test_discord" class="link">Send test to Discord</button>
         <button type="button" id="add_watch" class="primary">+ New watch</button>
       </div>
-      <p class="muted small" id="watch_note"></p>
+      <div class="watch-meta" id="watch_note"></div>
       <div id="watches"></div>
     </section>
 
-    <h2 class="section-title" id="new_watch_title">New watch</h2>
-    <p class="muted small section-sub">1. Pick routes, dates and options &nbsp;·&nbsp; 2. Preview what it sees today (optional) &nbsp;·&nbsp; 3. Start watching. Alerts only fire when prices <i>change</i>.</p>
-    <form id="search" class="card search bounce-in" style="--d: 200ms" autocomplete="off">
+    <div class="divider reveal" aria-hidden="true"><span>✈</span></div>
+    <h2 class="section-title reveal" id="new_watch_title"><span class="step-badge">+</span> New watch</h2>
+    <p class="muted small section-sub reveal">1. Pick routes, dates and options &nbsp;·&nbsp; 2. Preview what it sees today (optional) &nbsp;·&nbsp; 3. Start watching. Alerts only fire when prices <i>change</i>.</p>
+    <form id="search" class="card search search--new bounce-in" style="--d: 200ms" autocomplete="off">
       <div class="row">
         <div class="seg" role="radiogroup" aria-label="Trip type">
           <select id="trip_type" aria-label="Trip type">
@@ -123,7 +124,7 @@
       <div class="progress__planes" aria-hidden="true"><span>✈</span></div>
     </section>
 
-    <h2 class="section-title" id="preview_title" hidden>Preview: what this watch would see right now</h2>
+    <h2 class="section-title preview-title" id="preview_title" hidden>Preview: what this watch would see right now</h2>
     <section id="status" class="status" hidden></section>
 
     <section id="coverage" class="coverage" hidden></section>
