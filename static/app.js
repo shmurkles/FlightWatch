@@ -363,10 +363,84 @@ function renderAirlineMenu() {
 }
 
 // ---------- watches ----------
+const ago = (t) => {
+  const s = Math.max(0, Date.now() / 1000 - t);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min ago`;
+  return `${Math.round(s / 86400)} days ago`;
+};
+const until = (t) => {
+  const s = t - Date.now() / 1000;
+  if (s <= 60) return "within a minute";
+  if (s < 3600) return `in ${Math.round(s / 60)} min`;
+  return `in ${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
+};
+const clock = (t) => new Date(t * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const took = (r) => r.finished_at ? `${Math.max(1, Math.round((r.finished_at - r.started_at) / 60))} min` : "";
+const TRIGGER = { schedule: "scheduled", manual: "you clicked Check now", new: "first check" };
+
+function runLine(r, cur) {
+  const s = r.summary || {};
+  if (r.status === "error") return `❌ Failed: ${esc(r.error || "unknown error")}`;
+  if (r.status === "interrupted") return `⚠️ Cut off (${esc(r.error || "server restarted")}); retrying automatically`;
+  if (r.status === "running") return "⏳ Running…";
+  const parts = [
+    `${s.fares} fares`,
+    `${s.days_priced} of ${s.days_total} departure days priced`,
+    s.cheapest != null ? `cheapest ${money(s.cheapest, cur)}` : null,
+    s.google_searched ? `${s.google_searched} Google searches` : null,
+  ].filter(Boolean).join(" · ");
+  return `✅ ${esc(parts)}`;
+}
+
+function runStatus(w) {
+  const cur = w.params.currency || "usd";
+  const last = (w.runs || []).find((r) => r.status !== "running");
+  let head;
+  if (w.running_since) {
+    head = `<div class="run run--live"><span class="dot live"></span><b>Checking now</b> · started ${esc(ago(w.running_since))}. This takes a few minutes: it searches each route day by day.</div>`;
+  } else if (!last) {
+    head = `<div class="run"><span class="dot"></span><b>Not checked yet</b> · first check starts ${esc(until(w.next_check))}</div>`;
+  } else {
+    const s = last.summary || {};
+    const cls = last.status === "ok" ? "ok" : last.status === "error" ? "bad" : "warn";
+    head = `<div class="run run--${cls}"><span class="dot ${cls === "ok" ? "on" : cls}"></span>
+      <b>Last check ${esc(ago(last.started_at))}</b> (${esc(clock(last.started_at))}${took(last) ? ", took " + esc(took(last)) : ""})
+      <div class="run__detail">${runLine(last, cur)}</div>
+      ${s.note ? `<div class="run__note">${esc(s.note)}</div>` : ""}
+      ${(s.empty_routes || []).length ? `<div class="run__note warn">No prices found for ${esc(s.empty_routes.join(", "))}</div>` : ""}
+      ${s.google_error ? `<div class="run__note warn">Google: ${esc(s.google_error)}</div>` : ""}
+    </div>`;
+  }
+  const next = w.running_since ? "" : `<div class="run__next">🕒 Next automatic check ${esc(until(w.next_check))} (${esc(clock(w.next_check))})</div>`;
+  const log = (w.runs || []).length ? `<details class="runlog"><summary>Check log (last ${w.runs.length})</summary><ul>${w.runs.map((r) =>
+    `<li><span class="muted">${esc(clock(r.started_at))} · ${esc(TRIGGER[r.trigger] || r.trigger)}${took(r) ? " · " + esc(took(r)) : ""}</span><br>${runLine(r, cur)}${r.summary?.note ? ` <span class="muted">· ${esc(r.summary.note)}</span>` : ""}</li>`).join("")}</ul></details>` : "";
+  return head + next + log;
+}
+
+let watchTimer = null;
+async function loadStatusChips() {
+  let st; try { st = await api("/api/status"); } catch { return; }
+  const hb = st.heartbeat || {};
+  const alive = hb.scheduler && Date.now() / 1000 - hb.scheduler < 180;
+  $("#watch_note").innerHTML = [
+    `<span class="${alive ? "ok" : "bad"}">${alive ? "🟢 Checker running" : "🔴 Checker not responding"} · server up since ${esc(clock(st.started_at))}</span>`,
+    `<span>⏱ Each watch re-checked every ${st.check_interval_hours} h</span>`,
+    hb.trickle ? `<span title="Refreshes a few stale dates every ${st.trickle_minutes} min to build price history">🔄 Background refresh ${esc(ago(hb.trickle))}: ${esc(hb.trickle_note || "running")}</span>` : "",
+    `<span>${st.discord ? "💬 Alerts go to Discord" : "💬 Discord not set up"}</span>`,
+    st.google ? `<span>🔎 Google searches today: ${st.google_used_today} / ${st.google_daily_budget}</span>` : "",
+  ].join("");
+}
 async function loadWatches() {
   const box = $("#watches");
   let list;
-  try { list = await api("/api/watches"); } catch (e) { box.textContent = e.message; return; }
+  clearTimeout(watchTimer);
+  try { list = await api("/api/watches"); } catch (e) { box.textContent = e.message; watchTimer = setTimeout(loadWatches, 30000); return; }
+  // Refresh on its own: every 5 s while a check runs, every minute otherwise.
+  watchTimer = setTimeout(loadWatches, list.some((w) => w.running_since) ? 5000 : 60000);
+  const openLogs = new Set([...box.querySelectorAll("details.runlog[open]")].map((d) => d.closest(".watch").dataset.id));
+  loadStatusChips();
   if (!list.length) { box.innerHTML = `<p class="muted small">No watches yet. Set one up below: pick routes and dates, then click 🔔 Start watching.</p>`; return; }
   box.innerHTML = list.map((w, i) => {
     const p = w.params, f = w.best_fare;
@@ -387,7 +461,8 @@ async function loadWatches() {
         <div class="watch__title">${esc(w.name)}</div>
         ${w.name !== route ? `<div class="watch__route">${esc(route)}</div>` : ""}
         <div class="tags">${tags.map((t, j) => `<span class="tag" style="--j:${j}">${esc(t)}</span>`).join("")}</div>
-        <div class="watch__status"><span class="dot ${checked ? "on" : ""}"></span>${checked ? `Last checked ${esc(checked)}` : "Waiting for its first check"}${low ? ` · Lowest: ${esc(low)}` : ""}</div>
+        ${low ? `<div class="watch__status">Lowest so far: ${esc(low)}</div>` : ""}
+        ${runStatus(w)}
         ${(w.events || []).length ? `<ul class="events">${w.events.map((e) => `<li><span class="ev ev-${esc(e.kind)}">${esc(evName[e.kind] || e.kind)}</span> ${esc(e.text)} <span class="muted">· ${esc(when(e.at))}</span></li>`).join("")}</ul>` : ""}
       </div>
       <div class="watch__side">
@@ -410,6 +485,8 @@ async function loadWatches() {
       </div>
     </article>`;
   }).join("");
+  box.querySelectorAll(".watch").forEach((el) => { if (openLogs.has(el.dataset.id)) el.querySelector("details.runlog")?.setAttribute("open", ""); });
+  requestAnimationFrame(() => box.classList.add("settled"));
   for (const w of list) drawSpark(w.id);
   box.querySelectorAll(".watch").forEach((row) => {
     const id = +row.dataset.id, w = list.find((x) => x.id === id);
@@ -419,11 +496,9 @@ async function loadWatches() {
     };
     row.querySelector('[data-act="load"]').onclick = () => { applyParams(w.params); runSearch(); $("#preview_title").scrollIntoView({ behavior: "smooth" }); };
     row.querySelector('[data-act="check"]').onclick = async (e) => {
-      e.target.disabled = true; e.target.textContent = "Checking…";
-      try {
-        const r = await api(`/api/watches/${id}/check`, { method: "POST" });
-        status(r.best ? `${w.name}: cheapest now ${money(r.best.price)}${r.best.deal ? ` (${dealText(r.best.deal)})` : ""}${r.new_low ? " · new low" : ""}${(r.alerted || []).length ? ` · ${r.alerted.length} Discord alert(s) sent` : " · nothing alert-worthy changed"}` : `${w.name}: nothing found right now.`);
-      } catch (err) { status(err.message, "error"); }
+      e.target.disabled = true; e.target.textContent = "Starting…";
+      try { await api(`/api/watches/${id}/check`, { method: "POST" }); }
+      catch (err) { status(err.message, "error"); }
       loadWatches();
     };
     row.querySelector('[data-act="del"]').onclick = async () => {
@@ -464,11 +539,6 @@ async function init() {
   $("#google_fill_label").hidden = !st.google;
   $("#google_fill").onchange = runSearch;
   if (st.demo) { $("#mode").hidden = false; $("#mode").textContent = "Demo mode: no API token set, prices are made up"; }
-  $("#watch_note").innerHTML = [
-    `⏱ Re-checked every ${st.check_interval_hours} h`,
-    st.discord ? "💬 Alerts go to Discord" : "💬 Set DISCORD_WEBHOOK_URL in .env for alerts",
-    st.google ? `🔎 Google searches today: ${st.google_used_today} / ${st.google_daily_budget}` : null,
-  ].filter(Boolean).map((t, i) => `<span style="--i:${i}">${esc(t)}</span>`).join("");
   $("#test_discord").hidden = !st.discord;
 
   $("#search").addEventListener("submit", (e) => { e.preventDefault(); runSearch(); });

@@ -26,6 +26,9 @@ import tp
 log = logging.getLogger("flightwatch.watcher")
 SENSITIVITIES = ("mega", "deals", "all")
 _trickle_count = {"day": None, "n": 0}
+RETRY_AFTER_ERROR_S = 30 * 60
+running: dict[int, float] = {}          # watch id -> when its current check started
+heartbeat = {"scheduler": None, "trickle": None, "trickle_ok": None, "trickle_note": None}
 
 
 def _snapshot(fares: list[dict]) -> dict:
@@ -112,45 +115,104 @@ async def check_watch(w: dict, *, force: bool = True, send: bool = True) -> dict
     for m in moves:
         db.add_event(w["id"], "move", f"{m['date']} {m['old']:,.0f} → {m['new']:,.0f}")
 
+    start = max(params.date_from, date.today())
+    days_total = max((params.date_to - start).days + 1, 0)
+    g = result["meta"].get("google") or {}
+    if sent:
+        note = f"Sent {len(sent)} Discord alert{'s' if len(sent) > 1 else ''}"
+    elif events or moves:
+        note = "Something changed, but Discord isn't set up" if not config.DISCORD_WEBHOOK_URL else "Discord send failed"
+    elif not fares:
+        note = "No prices found yet, so nothing to compare"
+    elif prev_best is None and first_check:
+        note = "First check: this is the baseline future checks compare against"
+    else:
+        note = "No alert: nothing beat the previous low or counted as a deal"
     return {"best": best, "previous_best": prev_best, "new_low": new_low, "alerted": sent,
-            "events": len(events), "moves": len(moves), "model": result.get("model")}
+            "events": len(events), "moves": len(moves), "model": result.get("model"),
+            "summary": {
+                "fares": len(fares), "cheapest": best_price, "currency": params.currency,
+                "days_priced": len(snap), "days_total": days_total,
+                "routes": len(result.get("coverage") or []),
+                "empty_routes": [f"{c['origin']}-{c['destination']}" for c in result.get("coverage") or [] if not c["fares"]],
+                "google_searched": g.get("searched", 0), "google_cached": g.get("from_cache", 0),
+                "google_error": g.get("error"),
+                "alerts_sent": len(sent), "note": note,
+            }}
+
+
+async def run_check(w: dict, trigger: str) -> dict | None:
+    """Check a watch and log the run (start, finish, outcome) so the UI can show it really happened."""
+    if w["id"] in running:
+        return None
+    running[w["id"]] = time.time()
+    run_id = db.start_run(w["id"], trigger)
+    try:
+        res = await check_watch(w)
+        db.finish_run(run_id, "ok", res["summary"])
+        log.info("Checked %s (%s): %s", w["name"], trigger, res["summary"]["note"])
+        return res
+    except asyncio.CancelledError:
+        db.finish_run(run_id, "interrupted", error="The server restarted during this check")
+        raise
+    except Exception as e:
+        log.exception("Check failed for %s", w["name"])
+        db.finish_run(run_id, "error", error=f"{type(e).__name__}: {e}"[:300])
+        return None
+    finally:
+        running.pop(w["id"], None)
+
+
+def next_check_at(w: dict) -> float:
+    """When the scheduler will next check this watch (epoch seconds)."""
+    last = db.runs(w["id"], 1)
+    if not last:
+        return time.time()
+    r = last[0]
+    if r["status"] == "running":
+        return time.time()
+    if r["status"] in ("error", "interrupted"):
+        return r["started_at"] + RETRY_AFTER_ERROR_S
+    return r["started_at"] + config.CHECK_INTERVAL_HOURS * 3600
 
 
 async def scheduler() -> None:
+    """Every minute, check any watch that is due. Due times come from the run log, so a restart
+    or a new watch never has to wait for a fixed 6-hour cycle."""
     await asyncio.sleep(20)
     while True:
+        heartbeat["scheduler"] = time.time()
         for w in db.list_watches():
-            try:
-                res = await check_watch(w)
-                log.info("Checked %s: best=%s new_low=%s events=%s", w["name"],
-                         res["best"] and res["best"]["price"], res["new_low"], res["events"])
-            except Exception as e:
-                log.warning("Check failed for %s: %s", w["name"], e)
-            await asyncio.sleep(5)
-        await asyncio.sleep(config.CHECK_INTERVAL_HOURS * 3600)
+            if w["id"] not in running and next_check_at(w) <= time.time():
+                await run_check(w, "schedule")
+                await asyncio.sleep(5)
+        await asyncio.sleep(60)
 
 
 async def trickle() -> None:
     """Refresh a couple of stale dates on watched routes every so often, within a daily cap."""
     await asyncio.sleep(120)
     while True:
+        heartbeat["trickle"] = time.time()
         try:
-            await _trickle_once()
+            heartbeat["trickle_note"] = await _trickle_once()
+            heartbeat["trickle_ok"] = time.time()
         except Exception as e:
             log.warning("Trickle failed: %s", e)
+            heartbeat["trickle_note"] = f"failed: {e}"[:200]
         await asyncio.sleep(config.TRICKLE_MINUTES * 60)
 
 
-async def _trickle_once() -> None:
+async def _trickle_once() -> str:
     if not gflights.enabled():
-        return
+        return "Google source is off"
     today = date.today()
     if _trickle_count["day"] != today:
         _trickle_count.update(day=today, n=0)
     budget = min(config.TRICKLE_SEARCHES, config.GOOGLE_DAILY_CAP - _trickle_count["n"],
                  config.GOOGLE_DAILY_BUDGET - gflights.used_today() - 20)  # leave room for your own searches
     if budget <= 0:
-        return
+        return "paused: daily Google budget reached"
     # Every watched route, one entry per (origin, destination, trip).
     routes = {}
     for w in db.list_watches():
@@ -169,12 +231,24 @@ async def _trickle_once() -> None:
             candidates.append((o, d, rt, day, nights))
     # Round-robin across routes so one big window doesn't starve the others.
     candidates.sort(key=lambda c: (c[3], c[0], c[1]))
+    if not candidates:
+        return "nothing stale to refresh"
+    done, failed = [], 0
     for o, d, rt, day, nights in candidates[:budget]:
         ret = day + timedelta(days=nights) if rt else None
-        fares, insight, _ = await gflights.search_day(o, d, day, ret, [], None, force=True, currency="usd")
+        try:   # one bad date must not stop the rest
+            fares, insight, _ = await gflights.search_day(o, d, day, ret, [], None, force=True, currency="usd")
+        except gflights.BudgetExceeded:
+            break
+        except Exception as e:
+            failed += 1
+            log.warning("Trickle: %s-%s %s failed: %s", o, d, day, e)
+            continue
         _trickle_count["n"] += 1
         if insight:
             deals.record_google(o, d, rt, day, ret, insight)
         norm = [f for f in (search._normalise({**r, "_pair": (o, d)}) for r in fares) if f]
         deals.record_fares(norm, rt)
+        done.append(f"{o}-{d} {day:%b %d}")
         log.info("Trickle: %s-%s %s typical=%s fares=%d", o, d, day, insight and insight.get("typical"), len(norm))
+    return ("refreshed " + ", ".join(done) if done else "no dates refreshed") + (f" ({failed} failed)" if failed else "")

@@ -2,6 +2,8 @@
 # Update this Pi from GitHub: pull main, install new requirements if they changed, restart.
 # Your .env, .venv and data/ are gitignored, so they are never touched.
 set -euo pipefail
+# Wrapped in { } so bash reads the whole script before git pull can rewrite this file.
+{
 cd "$(dirname "$0")"
 
 before=$(git rev-parse HEAD)
@@ -19,6 +21,14 @@ if git diff --name-only "$before" "$after" | grep -qx requirements.txt; then
   .venv/bin/pip install --quiet -r requirements.txt
 fi
 
+if git diff --name-only "$before" "$after" | grep -qx flightwatch.service; then
+  echo "flightwatch.service changed, installing…"
+  sudo cp flightwatch.service /etc/systemd/system/
+  sudo systemctl daemon-reload
+fi
+
 sudo systemctl restart flightwatch
 sleep 3
 echo "Updated to $(git log --oneline -1). Service: $(systemctl is-active flightwatch)"
+exit 0
+}

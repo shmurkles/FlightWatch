@@ -309,3 +309,25 @@ button.pill--danger:hover { border-color: #e5484d; color: #fff; background: #e54
 @keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c) 55%, transparent); } 100% { box-shadow: 0 0 0 9px transparent; } }
 @media (max-width: 640px) { .watch { grid-template-columns: 1fr; } .watch__side { text-align: left; } }
 @media (prefers-reduced-motion: reduce) { .reveal { opacity: 1; transform: none; } .watch, .tag, .watch-meta span, .watch .best, .dot, .divider span, .divider::before, .divider::after { animation: none; } }
+
+/* ---------- run status (proof a watch is working) ---------- */
+#watches.settled .watch, #watches.settled .tag, #watches.settled .watch .best { animation: none; }
+.watch-meta span.ok { color: var(--good); border-color: color-mix(in srgb, var(--good) 40%, var(--line)); }
+.watch-meta span.bad { color: #e5484d; border-color: #e5484d; }
+.run { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); font-size: 13px; }
+.run .dot { display: inline-block; margin-right: 8px; vertical-align: middle; }
+.run--ok { border-color: color-mix(in srgb, var(--good) 35%, var(--line)); }
+.run--bad { border-color: #e5484d; }
+.run--warn { border-color: color-mix(in srgb, var(--warn) 50%, var(--line)); }
+.run--live { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
+.run__detail { margin-top: 4px; }
+.run__note { margin-top: 3px; color: var(--muted); }
+.run__note.warn { color: var(--warn); }
+.run__next { margin-top: 8px; font-size: 13px; color: var(--muted); }
+.dot.live { background: var(--accent); --c: var(--accent); animation: pulse 1s ease-out infinite; }
+.dot.bad { background: #e5484d; --c: #e5484d; }
+.dot.warn { background: var(--warn); --c: var(--warn); }
+.runlog { margin-top: 8px; font-size: 12px; }
+.runlog summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+.runlog ul { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 6px; }
+.runlog li { padding: 6px 10px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); }

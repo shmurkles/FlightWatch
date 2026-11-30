@@ -57,6 +57,36 @@ def init() -> None:
             PRIMARY KEY (watch_id, dep, ret))""")
         c.execute("""CREATE TABLE IF NOT EXISTS events (
             id INTEGER PRIMARY KEY AUTOINCREMENT, watch_id INTEGER, at REAL, kind TEXT, text TEXT)""")
+        # One row per watch check, so the UI can prove checks really happen (and show why one failed).
+        c.execute("""CREATE TABLE IF NOT EXISTS runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, watch_id INTEGER, trigger TEXT, started_at REAL,
+            finished_at REAL, status TEXT, summary TEXT, error TEXT)""")
+        # A check still marked "running" was cut off by a restart.
+        c.execute("UPDATE runs SET status='interrupted', finished_at=? WHERE status='running'", (time.time(),))
+
+
+def start_run(watch_id: int, trigger: str) -> int:
+    with connect() as c:
+        return c.execute("INSERT INTO runs (watch_id, trigger, started_at, status) VALUES (?,?,?, 'running')",
+                         (watch_id, trigger, time.time())).lastrowid
+
+
+def finish_run(run_id: int, status: str, summary: dict | None = None, error: str | None = None) -> None:
+    with connect() as c:
+        c.execute("UPDATE runs SET finished_at=?, status=?, summary=?, error=? WHERE id=?",
+                  (time.time(), status, json.dumps(summary) if summary else None, error, run_id))
+
+
+def runs(watch_id: int, limit: int = 6) -> list[dict]:
+    with connect() as c:
+        rows = c.execute("SELECT * FROM runs WHERE watch_id=? ORDER BY started_at DESC LIMIT ?",
+                         (watch_id, limit)).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["summary"] = json.loads(d["summary"]) if d["summary"] else None
+        out.append(d)
+    return out
 
 
 def set_snapshot(watch_id: int, snapshot: dict) -> None:
@@ -152,6 +182,7 @@ def delete_watch(watch_id: int) -> None:
         c.execute("DELETE FROM watches WHERE id = ?", (watch_id,))
         c.execute("DELETE FROM alerts WHERE watch_id = ?", (watch_id,))
         c.execute("DELETE FROM events WHERE watch_id = ?", (watch_id,))
+        c.execute("DELETE FROM runs WHERE watch_id = ?", (watch_id,))
 
 
 def record_check(watch_id: int, best_price, best_fare, new_best: bool) -> None:

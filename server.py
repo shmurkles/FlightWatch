@@ -41,6 +41,7 @@ async def lifespan(_app):
         t.cancel()
 
 
+STARTED_AT = time.time()
 app = FastAPI(title="Flight Watch", lifespan=lifespan)
 
 
@@ -58,6 +59,9 @@ async def status():
         "google_used_today": gflights.used_today(),
         "google_daily_budget": config.GOOGLE_DAILY_BUDGET,
         "google_delay_seconds": config.GOOGLE_DELAY_SECONDS,
+        "started_at": STARTED_AT,
+        "heartbeat": watcher.heartbeat,
+        "trickle_minutes": config.TRICKLE_MINUTES,
     }
 
 
@@ -98,6 +102,9 @@ async def watches():
     out = []
     for w in db.list_watches():
         w["events"] = db.events(w["id"], 5)
+        w["runs"] = db.runs(w["id"], 6)
+        w["running_since"] = watcher.running.get(w["id"])
+        w["next_check"] = watcher.next_check_at(w)
         w["snapshot_days"] = len(w.get("snapshot") or {})
         w.pop("snapshot", None)
         out.append(w)
@@ -118,10 +125,8 @@ async def set_sensitivity(watch_id: int, body: SensitivityIn):
 async def add_watch(w: WatchIn):
     wid = db.add_watch(w.name, w.params.model_dump(mode="json"), w.target_price, w.sensitivity)
     watch = db.get_watch(wid)
-    try:
-        await check_watch(watch, force=False)  # record a baseline right away
-    except Exception as e:
-        log.warning("Initial check failed: %s", e)
+    # First check runs in the background (it can take minutes); the UI shows it as "checking now".
+    asyncio.create_task(watcher.run_check(watch, "new"))
     return db.get_watch(wid)
 
 
@@ -136,11 +141,10 @@ async def check_now(watch_id: int):
     w = db.get_watch(watch_id)
     if not w:
         raise HTTPException(404, "No such watch")
-    try:
-        res = await check_watch(w)
-    except (ValueError, tp.ApiError) as e:
-        raise HTTPException(502, str(e))
-    return {"watch": db.get_watch(watch_id), **res}
+    if watch_id in watcher.running:
+        return {"started": False, "already_running": True}
+    asyncio.create_task(watcher.run_check(w, "manual"))
+    return {"started": True}
 
 
 @app.get("/api/watches/{watch_id}/history")

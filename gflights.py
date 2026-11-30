@@ -70,14 +70,28 @@ def _search_sync(origin, destination, dep: date, ret: date | None, airlines, max
         results = parse_js(js)
     except FlightsNotFound:
         return {"fares": [], "insight": insight}
+    except (TypeError, IndexError, KeyError) as e:
+        # Google sometimes returns rows the parser can't read (e.g. separate-ticket combos).
+        log.warning("Couldn't parse Google results for %s-%s %s: %s", origin, destination, dep, e)
+        return {"fares": [], "insight": insight}
     meta = getattr(results, "metadata", None)
     names = {a.name.lower(): a.code for a in meta.airlines} if meta else {}
     url = q.url()
     out = []
     for r in results:
+        try:
+            row = _row(r, origin, destination, ret, names, url)
+        except (TypeError, IndexError, KeyError, ValueError, AttributeError):
+            continue   # skip one unreadable itinerary instead of failing the whole day
+        if row:
+            out.append(row)
+    return {"fares": out, "insight": insight}
+
+
+def _row(r, origin, destination, ret, names, url):
         segs = r.flights
         if not segs or not r.price:
-            continue
+            return None
         first, last = segs[0], segs[-1]
         y, m, d = first.departure.date
         hh, mm = first.departure.time
@@ -90,7 +104,7 @@ def _search_sync(origin, destination, dep: date, ret: date | None, airlines, max
                 - (a.arrival.time[0] * 60 + a.arrival.time[1])
             total += max(gap, 0)
         code = r.type if r.type and r.type != "multi" else names.get((r.airlines or [""])[0].lower(), "")
-        out.append({
+        return {
             "source": "google",
             "origin": origin, "destination": destination,
             "origin_airport": first.from_airport.code, "destination_airport": last.to_airport.code,
@@ -106,8 +120,8 @@ def _search_sync(origin, destination, dep: date, ret: date | None, airlines, max
             "duration": total if not ret else None,
             "link": None,
             "google_url": url,
-        })
-    return {"fares": out, "insight": insight}
+        }
+
 
 
 def _insight(js: str) -> dict | None:
