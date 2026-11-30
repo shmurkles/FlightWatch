@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Flight Watch</title>
+  <script>
+    // Set the theme before paint so there's no flash.
+    document.documentElement.dataset.theme = localStorage.getItem("fw.theme") ||
+      (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div id="loadbar" class="loadbar" aria-hidden="true"><div class="loadbar__fill"></div></div>
+
+  <header class="top">
+    <a class="brand" href="/"><span class="brand__plane">✈</span> Flight Watch</a>
+    <span id="mode" class="badge" hidden></span>
+    <span class="spacer"></span>
+    <button type="button" id="theme_toggle" class="theme-toggle" aria-label="Toggle dark mode">
+      <span class="theme-toggle__knob"><span class="sun">☀</span><span class="moon">☾</span></span>
+    </button>
+  </header>
+
+  <section class="hero">
+    <canvas id="waves" class="hero__waves" aria-hidden="true"></canvas>
+    <h1 class="hero__title bounce-in">Find the <span class="hl">cheapest</span><br>window to fly</h1>
+    <p class="hero__sub bounce-in" style="--d: 120ms">Pick your airports and a date range. We'll find the days that are actually cheap.</p>
+  </section>
+
+  <main>
+    <form id="search" class="card search bounce-in" style="--d: 200ms" autocomplete="off">
+      <div class="row">
+        <div class="seg" role="radiogroup" aria-label="Trip type">
+          <select id="trip_type" aria-label="Trip type">
+            <option value="roundtrip">Round trip</option>
+            <option value="oneway">One way</option>
+          </select>
+        </div>
+        <span class="pill-muted">Economy · 1 adult</span>
+      </div>
+
+      <div class="row places">
+        <div class="field grow">
+          <label>From</label>
+          <div class="chips" data-for="origins"><input placeholder="City or airport" data-list="origins"></div>
+        </div>
+        <button type="button" id="swap" class="icon swap" title="Swap">⇄</button>
+        <div class="field grow">
+          <label>To</label>
+          <div class="chips" data-for="destinations"><input placeholder="City or airport" data-list="destinations"></div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="field">
+          <label for="date_from">Earliest departure</label>
+          <input type="date" id="date_from" required>
+        </div>
+        <div class="field">
+          <label for="date_to">Latest departure</label>
+          <input type="date" id="date_to" required>
+        </div>
+        <div class="field rt">
+          <label>Trip length (nights)</label>
+          <div class="pair">
+            <input type="number" id="min_nights" min="0" max="60" value="5" aria-label="Minimum nights">
+            <span>to</span>
+            <input type="number" id="max_nights" min="0" max="60" value="9" aria-label="Maximum nights">
+          </div>
+        </div>
+        <span class="spacer"></span>
+        <button type="submit" class="primary big">Search flights</button>
+      </div>
+    </form>
+
+    <section id="filters" class="filters" hidden>
+      <select id="max_stops" aria-label="Stops">
+        <option value="">Any number of stops</option>
+        <option value="0">Nonstop only</option>
+        <option value="1">1 stop or fewer</option>
+        <option value="2">2 stops or fewer</option>
+      </select>
+      <div class="dropdown">
+        <button type="button" id="airlines_btn">Airlines: all</button>
+        <div id="airlines_menu" class="menu" hidden></div>
+      </div>
+      <select id="sort" aria-label="Sort by">
+        <option value="price">Sort: cheapest</option>
+        <option value="stops">Sort: fewest stops</option>
+        <option value="duration">Sort: shortest</option>
+        <option value="departure">Sort: departure date</option>
+      </select>
+      <label class="check" id="google_fill_label" hidden>
+        <input type="checkbox" id="google_fill"><span class="switch"></span> Fill empty days from Google <span class="muted">(slower)</span>
+      </label>
+      <span class="spacer"></span>
+      <button type="button" id="watch_btn" class="dark">🔔 Watch this search</button>
+    </section>
+
+    <section id="progress" class="progress card" hidden>
+      <div class="progress__label"><span id="progress_text">Searching…</span><span id="progress_pct">0%</span></div>
+      <div class="progress__track"><div id="progress_fill" class="progress__fill"></div></div>
+      <div class="progress__planes" aria-hidden="true"><span>✈</span></div>
+    </section>
+
+    <section id="status" class="status" hidden></section>
+
+    <section id="calendar_card" class="card" hidden>
+      <div class="card-head">
+        <h2>Cheapest by departure date</h2>
+        <button type="button" id="clear_day" class="link" hidden>Show all dates</button>
+      </div>
+      <div id="calendar" class="calendar"></div>
+    </section>
+
+    <section id="results"></section>
+
+    <section class="card watches-card">
+      <div class="card-head">
+        <h2>🔔 Watches</h2>
+        <span class="spacer"></span>
+        <button type="button" id="test_discord" class="link">Send test to Discord</button>
+        <button type="button" id="add_watch" class="primary">+ Add a watch</button>
+      </div>
+      <p class="muted small" id="watch_note"></p>
+      <div id="watches"></div>
+    </section>
+  </main>
+
+  <dialog id="watch_dialog">
+    <form method="dialog" id="watch_form">
+      <h3>Watch this search</h3>
+      <label>Name <input id="watch_name" required maxlength="80"></label>
+      <label>Alert me about
+        <select id="watch_sensitivity">
+          <option value="deals" selected>New lows and great deals (recommended)</option>
+          <option value="mega">Only mega deals</option>
+          <option value="all">Every big price move</option>
+        </select>
+      </label>
+      <p class="muted small">No target price needed. Each fare is compared with the usual price for its date (Google's typical price, or the price model once it has data), and you're alerted when something changes: a new low for your window, a fare well under the usual price, or (on "every big price move") prices jumping 10%+ either way.</p>
+      <div class="row end">
+        <button value="cancel" formnovalidate>Cancel</button>
+        <button value="ok" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
