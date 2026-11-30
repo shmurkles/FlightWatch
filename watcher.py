@@ -138,7 +138,19 @@ async def check_watch(w: dict, *, force: bool = True, send: bool = True) -> dict
                 "google_searched": g.get("searched", 0), "google_cached": g.get("from_cache", 0),
                 "google_error": g.get("error"),
                 "alerts_sent": len(sent), "note": note,
+                "best": _compact(best),
             }}
+
+
+def _compact(f: dict | None) -> dict | None:
+    """The cheapest fare from this check, small enough to keep in the run log."""
+    if not f:
+        return None
+    d = f.get("deal") or {}
+    return {"price": f["price"], "departure_at": f["departure_at"], "return_at": f.get("return_at"),
+            "nights": f.get("nights"), "airline": f.get("airline"), "airline_names": f.get("airline_names"),
+            "stops": f.get("stops_out"), "route": f"{f['origin']}-{f['destination']}", "google_url": f.get("google_url"),
+            "pct_below": d.get("pct_below"), "expected": d.get("expected"), "level": d.get("level")}
 
 
 async def run_check(w: dict, trigger: str) -> dict | None:

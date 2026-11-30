@@ -61,6 +61,7 @@ async def status():
         "google_delay_seconds": config.GOOGLE_DELAY_SECONDS,
         "started_at": STARTED_AT,
         "heartbeat": watcher.heartbeat,
+        "checking": len(watcher.running),   # the checker is busy (not dead) while a long check runs
         "trickle_minutes": config.TRICKLE_MINUTES,
     }
 

@@ -419,13 +419,45 @@ function runStatus(w) {
   return head + next + log;
 }
 
+// Right side of a watch card: the cheapest fare matching its settings from the latest check,
+// whether or not it's a deal, plus how it compares with the usual price.
+function priceBox(w) {
+  const cur = w.params.currency || "usd";
+  const lastOk = (w.runs || []).find((r) => r.status === "ok" && r.summary);
+  const b = lastOk?.summary?.best;
+  const day = (d) => fmtDate(d, { month: "short", day: "numeric" });
+  let body;
+  if (b) {
+    const airline = state.airlineNames[b.airline] || (b.airline_names || []).join(" + ") || b.airline || "";
+    const vs = b.pct_below == null ? `<span class="vs">No usual price to compare yet</span>`
+      : b.pct_below >= 0.05 ? `<span class="vs good">−${Math.round(b.pct_below * 100)}% vs normal (${money(b.expected, cur)})</span>`
+      : b.pct_below > -0.05 ? `<span class="vs">About the normal price (${money(b.expected, cur)})</span>`
+      : `<span class="vs high">+${Math.round(-b.pct_below * 100)}% above normal (${money(b.expected, cur)})</span>`;
+    body = `<div class="watch__label">Cheapest right now</div>
+      <div class="best">${money(b.price, cur)}</div>
+      <div class="fare-line">${esc(b.route.replace("-", " → "))}</div>
+      <div class="fare-line">${esc(day(b.departure_at))}${b.return_at ? " – " + esc(day(b.return_at)) : " · one way"}${b.stops != null ? " · " + esc(stopsText(b.stops)) : ""}</div>
+      ${airline ? `<div class="fare-line">${esc(airline)}</div>` : ""}
+      ${vs}
+      ${w.best_price != null && w.best_price < b.price ? `<div class="fare-line muted">Lowest ever seen: ${money(w.best_price, cur)}</div>` : ""}
+      ${b.google_url ? `<a class="fare-link" href="${esc(b.google_url)}" target="_blank" rel="noopener">View on Google Flights →</a>` : ""}`;
+  } else {
+    body = `<div class="watch__label">Cheapest right now</div>
+      <div class="best">${w.best_price != null ? money(w.best_price, cur) : "—"}</div>
+      <div class="fare-line muted">${w.running_since ? "Shows up when this check finishes" : "Shows up after the first check"}</div>`;
+  }
+  return `<div class="watch__side">${body}<svg class="spark" data-spark="${w.id}" viewBox="0 0 140 28"></svg></div>`;
+}
+
 let watchTimer = null;
 async function loadStatusChips() {
   let st; try { st = await api("/api/status"); } catch { return; }
   const hb = st.heartbeat || {};
-  const alive = hb.scheduler && Date.now() / 1000 - hb.scheduler < 180;
+  // Busy with a long check counts as alive; only a silent, idle checker is a problem.
+  const alive = st.checking > 0 || (hb.scheduler && Date.now() / 1000 - hb.scheduler < 180);
+  const label = st.checking > 0 ? `🟢 Checker busy: checking ${st.checking} watch${st.checking > 1 ? "es" : ""} now` : alive ? "🟢 Checker running" : "🔴 Checker not responding";
   $("#watch_note").innerHTML = [
-    `<span class="${alive ? "ok" : "bad"}">${alive ? "🟢 Checker running" : "🔴 Checker not responding"} · server up since ${esc(clock(st.started_at))}</span>`,
+    `<span class="${alive ? "ok" : "bad"}">${label} · server up since ${esc(clock(st.started_at))}</span>`,
     `<span>⏱ Each watch re-checked every ${st.check_interval_hours} h</span>`,
     hb.trickle ? `<span title="Refreshes a few stale dates every ${st.trickle_minutes} min to build price history">🔄 Background refresh ${esc(ago(hb.trickle))}: ${esc(hb.trickle_note || "running")}</span>` : "",
     `<span>${st.discord ? "💬 Alerts go to Discord" : "💬 Discord not set up"}</span>`,
@@ -465,11 +497,7 @@ async function loadWatches() {
         ${runStatus(w)}
         ${(w.events || []).length ? `<ul class="events">${w.events.map((e) => `<li><span class="ev ev-${esc(e.kind)}">${esc(evName[e.kind] || e.kind)}</span> ${esc(e.text)} <span class="muted">· ${esc(when(e.at))}</span></li>`).join("")}</ul>` : ""}
       </div>
-      <div class="watch__side">
-        <div class="watch__label">Lowest seen</div>
-        <div class="best">${w.best_price != null ? money(w.best_price, p.currency || "usd") : "—"}</div>
-        <svg class="spark" data-spark="${w.id}" viewBox="0 0 140 28"></svg>
-      </div>
+      ${priceBox(w)}
       <div class="watch__foot">
         <label class="sens">🔔 Alert me about
           <select data-act="sens">

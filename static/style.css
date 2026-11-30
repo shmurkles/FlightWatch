@@ -331,3 +331,12 @@ button.pill--danger:hover { border-color: #e5484d; color: #fff; background: #e54
 .runlog summary { cursor: pointer; color: var(--accent); font-weight: 600; }
 .runlog ul { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 6px; }
 .runlog li { padding: 6px 10px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); }
+
+/* ---------- cheapest-now box ---------- */
+.watch__side { max-width: 260px; }
+.fare-line { font-size: 12.5px; margin-top: 2px; }
+.vs { display: inline-block; margin-top: 8px; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 99px; background: var(--bg2); color: var(--muted); }
+.vs.good { background: color-mix(in srgb, var(--good) 18%, transparent); color: var(--good); }
+.vs.high { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+.fare-link { display: block; margin-top: 8px; font-size: 12.5px; font-weight: 600; color: var(--accent); text-decoration: none; }
+.fare-link:hover { text-decoration: underline; }
