@@ -204,7 +204,14 @@ def record_check(watch_id: int, best_price, best_fare, new_best: bool) -> None:
 def history(watch_id: int, limit: int = 200) -> list[dict]:
     with connect() as c:
         rows = c.execute(
-            "SELECT checked_at, best_price FROM history WHERE watch_id = ? ORDER BY checked_at DESC LIMIT ?",
+            "SELECT checked_at, best_price, best_fare FROM history WHERE watch_id = ? ORDER BY checked_at DESC LIMIT ?",
             (watch_id, limit),
         ).fetchall()
-    return [{"checked_at": r["checked_at"], "best_price": r["best_price"]} for r in reversed(rows)]
+    out = []
+    for r in reversed(rows):
+        f = json.loads(r["best_fare"]) if r["best_fare"] else {}
+        out.append({"checked_at": r["checked_at"], "best_price": r["best_price"],
+                    "departure_at": f.get("departure_at"), "return_at": f.get("return_at"),
+                    "airline": f.get("airline"), "stops": f.get("stops_out"),
+                    "route": f"{f['origin']}-{f['destination']}" if f.get("origin") else None})
+    return out

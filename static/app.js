@@ -460,73 +460,162 @@ function priceBox(w) {
   </aside>`;
 }
 
-// Price history: the cheapest fare found at each check, with the normal price for reference.
-const chartData = new Map();   // watch id -> {w, pts}
+// Price chart, two views:
+//   "days": cheapest known fare for every departure day in the window (fills in fast)
+//   "time": the cheapest fare overall at each check (how the watch's best price moves)
+// Hover (or tap) shows the details of the nearest point.
+const chartData = new Map();   // watch id -> {w, hist, days}
+const chartMode = new Map();   // watch id -> "days" | "time"
 const chartDrawn = new Set();  // animate a chart only the first time it appears
 async function loadChart(w) {
-  let pts = [];
-  try { pts = (await api(`/api/watches/${w.id}/history`)).filter((h) => h.best_price != null); } catch {}
-  chartData.set(w.id, { w, pts });
+  const [hist, days] = await Promise.all([
+    api(`/api/watches/${w.id}/history`).catch(() => []),
+    api(`/api/watches/${w.id}/days`).catch(() => []),
+  ]);
+  chartData.set(w.id, { w, hist: hist.filter((h) => h.best_price != null), days });
   drawChart(w.id);
 }
+
+const dayLbl = (iso, opts = { month: "short", day: "numeric" }) => fmtDate(iso, opts);
+function fareBits(o) {
+  return [o.route ? o.route.replace("-", " → ") : null,
+    o.stops != null ? stopsText(o.stops) : null,
+    o.airline ? (state.airlineNames[o.airline] || o.airline) : null].filter(Boolean).join(" · ");
+}
+
 function drawChart(id) {
   const el = document.querySelector(`[data-chart="${id}"]`);
   const data = chartData.get(id);
   if (!el || !data) return;
-  const { w, pts } = data;
+  const { w, hist, days } = data;
   const cur = w.params.currency || "usd";
-  const head = `<div class="chart__head"><div class="watch__label">Price history</div>
-    <div class="chart__legend"><span class="lg lg--line"></span>Cheapest at each check
-    <span class="lg lg--normal"></span>Normal price <span class="lg lg--low"></span>Lowest</div></div>`;
-  if (!pts.length) { el.innerHTML = head + `<p class="chart__empty">Fills in as checks run.</p>`; return; }
+  const mode = chartMode.get(id) || (days.length >= 2 ? "days" : "time");
   const normal = (w.runs || []).find((r) => r.status === "ok" && r.summary?.best)?.summary.best.expected;
-  const W = Math.max(300, Math.round(el.clientWidth - 30)), H = 190, L = 66, R = 18, T = 22, B = 34;
-  const vals = pts.map((p) => p.best_price).concat(normal != null ? [normal] : []);
+
+  // ---- points for the chosen view: {x (0..1), price, tip, xlabel}
+  let pts = [], xTicks = [], xTitle, line;
+  if (mode === "days") {
+    const p = w.params;
+    const start = new Date(Math.max(new Date(p.date_from + "T12:00:00"), new Date(new Date().toDateString()))), end = new Date(p.date_to + "T12:00:00");
+    const span = Math.max(1, (end - start) / 864e5);
+    const pos = (iso) => (new Date(iso + "T12:00:00") - start) / 864e5 / span;
+    pts = days.filter((d) => pos(d.date) >= 0 && pos(d.date) <= 1).map((d) => ({
+      x: pos(d.date), price: d.price, level: d.level,
+      tip: `<b>${esc(dayLbl(d.date, { weekday: "short", month: "short", day: "numeric" }))}${d.return_at ? " → " + esc(dayLbl(d.return_at)) : ""}</b>
+        <div class="tip__price">${money(d.price, cur)}</div>
+        ${fareBits(d) ? `<div>${esc(fareBits(d))}</div>` : ""}
+        ${d.level === "mega" || d.level === "great" ? `<div class="tip__deal">${d.level === "mega" ? "🔥 Mega deal" : "✨ Great deal"}</div>` : ""}
+        <div class="tip__muted">${d.seen ? "Price seen " + esc(ago(d.seen)) : "From an earlier check"}</div>`,
+    }));
+    // A tick on the 1st of each month (and the start).
+    for (let m = new Date(start.getFullYear(), start.getMonth() + 1, 1); m <= end; m.setMonth(m.getMonth() + 1)) {
+      const iso = isoDay(m);
+      xTicks.push({ x: pos(iso), label: m.toLocaleDateString(undefined, { month: "short", ...(m.getMonth() === 0 ? { year: "numeric" } : {}) }) });
+    }
+    xTitle = `Departure date · ${days.length} of ${Math.round(span) + 1} days priced so far`;
+    line = false;
+  } else {
+    const n = hist.length;
+    const when = (t) => new Date(t * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    pts = hist.map((h, i) => ({
+      x: n === 1 ? 0.5 : i / (n - 1), price: h.best_price,
+      tip: `<b>Check: ${esc(when(h.checked_at))}</b>
+        <div class="tip__price">${money(h.best_price, cur)}</div>
+        ${h.departure_at ? `<div>${esc(dayLbl(h.departure_at))}${h.return_at ? " – " + esc(dayLbl(h.return_at)) : ""}</div>` : ""}
+        ${fareBits(h) ? `<div>${esc(fareBits(h))}</div>` : ""}`,
+      label: when(h.checked_at),
+    }));
+    xTitle = `Each automatic or manual check · ${n} so far`;
+    line = true;
+  }
+
+  const tabs = `<div class="chart__tabs" role="tablist">
+      <button type="button" role="tab" data-mode="days" class="${mode === "days" ? "on" : ""}">By departure date</button>
+      <button type="button" role="tab" data-mode="time" class="${mode === "time" ? "on" : ""}">Over time</button></div>`;
+  const legend = `<div class="chart__legend">${line ? `<span class="lg lg--line"></span>Cheapest at each check` : `<span class="lg lg--dot"></span>Cheapest that day`}
+      ${normal != null ? `<span class="lg lg--normal"></span>Normal price` : ""} <span class="lg lg--low"></span>Lowest</div>`;
+  const head = `<div class="chart__head"><div class="watch__label">Price history</div>${tabs}${legend}</div>`;
+  const wire = () => el.querySelectorAll(".chart__tabs button").forEach((btn) => btn.onclick = () => { chartMode.set(id, btn.dataset.mode); drawChart(id); });
+  if (!pts.length) {
+    el.innerHTML = head + `<p class="chart__empty">${mode === "days" ? "No departure days priced yet. They fill in with every check." : "Fills in as checks run."}</p>`;
+    wire(); return;
+  }
+
+  // ---- geometry
+  const W = Math.max(320, Math.round(el.clientWidth - 30)), H = 260, L = 74, R = 20, T = 24, B = 58;
+  const vals = pts.map((p) => p.price).concat(normal != null ? [normal] : []);
   let lo = Math.min(...vals), hi = Math.max(...vals);
-  const pad = (hi - lo) * 0.15 || hi * 0.08; lo = Math.max(0, lo - pad); hi += pad;
-  // Checks are evenly spaced (not by time), so checks minutes apart never pile on top of each other.
-  const n = pts.length;
-  const x = (i) => n === 1 ? L + (W - L - R) / 2 : L + 12 + (i / (n - 1)) * (W - L - R - 24);
-  const y = (v) => T + ((hi - v) / (hi - lo)) * (H - T - B);
-  // Y grid: 4 round-number lines.
-  const step = [5, 10, 20, 25, 50, 100, 200, 250, 500, 1000].find((s) => (hi - lo) / s <= 4) || 1000;
-  const ticks = [];
-  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) ticks.push(v);
-  const grid = ticks.map((v) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/>
-    <text class="axis" x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${money(v, cur)}</text>`).join("");
-  // X labels: first, last, and one in the middle when there's room.
-  const when = (t) => new Date(t * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-  // Date labels at least ~110px apart, always including the latest check.
-  const every = Math.max(1, Math.ceil(110 / ((W - L - R) / Math.max(1, n - 1))));
-  const xi = pts.map((_, i) => i).filter((i) => i === n - 1 || (i % every === 0 && n - 1 - i >= every));
-  const xl = xi.map((i) => `<line class="tick" x1="${x(i)}" x2="${x(i)}" y1="${H - B}" y2="${H - B + 4}"/>
-    <text class="axis" x="${x(i)}" y="${H - 12}" text-anchor="middle">${esc(when(pts[i].checked_at))}</text>`).join("");
-  const line = pts.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.best_price).toFixed(1)}`).join(" ");
-  const area = n > 1 ? `${line} L${x(n - 1)},${H - B} L${x(0)},${H - B} Z` : "";
-  const min = Math.min(...pts.map((p) => p.best_price));
-  const showAll = pts.length <= 8;
+  const pad = (hi - lo) * 0.12 || hi * 0.08; lo = Math.max(0, lo - pad); hi += pad;
+  const step = [5, 10, 20, 25, 50, 100, 200, 250, 500, 1000].find((s) => (hi - lo) / s <= 5) || 1000;
+  lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+  const px = (f) => L + 10 + f * (W - L - R - 20);
+  const py = (v) => T + ((hi - v) / (hi - lo)) * (H - T - B);
+  const yAxis = [];
+  for (let v = lo; v <= hi + 1e-9; v += step) yAxis.push(`<line class="grid" x1="${L}" x2="${W - R}" y1="${py(v)}" y2="${py(v)}"/>
+      <line class="tick" x1="${L - 5}" x2="${L}" y1="${py(v)}" y2="${py(v)}"/>
+      <text class="axis" x="${L - 9}" y="${py(v) + 4}" text-anchor="end">${money(v, cur)}</text>`);
+  if (mode === "time") {   // date labels at least ~120px apart, always the latest
+    const n = pts.length, every = Math.max(1, Math.ceil(120 / ((W - L - R) / Math.max(1, n - 1))));
+    xTicks = pts.map((p, i) => ({ i, p })).filter(({ i }) => i === n - 1 || (i % every === 0 && n - 1 - i >= every))
+      .map(({ p }) => ({ x: p.x, label: p.label }));
+  }
+  const xAxis = xTicks.map((t) => `<line class="tick" x1="${px(t.x)}" x2="${px(t.x)}" y1="${H - B}" y2="${H - B + 5}"/>
+      ${mode === "days" ? `<line class="grid grid--v" x1="${px(t.x)}" x2="${px(t.x)}" y1="${T}" y2="${H - B}"/>` : ""}
+      <text class="axis" x="${px(t.x)}" y="${H - B + 19}" text-anchor="middle">${esc(t.label)}</text>`).join("");
+  const min = Math.min(...pts.map((p) => p.price));
+  const path = line && pts.length > 1 ? pts.map((p, i) => `${i ? "L" : "M"}${px(p.x).toFixed(1)},${py(p.price).toFixed(1)}`).join(" ") : "";
+  const area = path ? `${path} L${px(pts[pts.length - 1].x)},${H - B} L${px(pts[0].x)},${H - B} Z` : "";
+  const r = line ? 4.5 : pts.length > 120 ? 3 : 4;
   const dots = pts.map((p, i) => {
-    const isLow = p.best_price === min, isLast = i === pts.length - 1;
-    const label = showAll || isLow || isLast;
-    return `<g class="pt${isLow ? " pt--low" : ""}" style="--d:${i}">
-      <circle cx="${x(i)}" cy="${y(p.best_price)}" r="${isLow ? 5.5 : 4}"><title>${esc(when(p.checked_at))}: ${money(p.best_price, cur)}</title></circle>
-      ${label ? `<text class="val" x="${x(i)}" y="${y(p.best_price) - 10}" text-anchor="middle">${money(p.best_price, cur)}</text>` : ""}
-    </g>`;
+    const cls = p.price === min ? " pt--low" : p.level === "mega" || p.level === "great" ? " pt--deal" : "";
+    const showVal = (line && pts.length <= 8) || p.price === min;
+    return `<g class="pt${cls}" style="--d:${Math.min(i, 40)}"><circle cx="${px(p.x)}" cy="${py(p.price)}" r="${p.price === min ? r + 1.5 : r}"/>
+      ${showVal ? `<text class="val" x="${px(p.x)}" y="${py(p.price) - 11}" text-anchor="middle">${money(p.price, cur)}</text>` : ""}</g>`;
   }).join("");
-  const norm = normal != null ? `<line class="normal" x1="${L}" x2="${W - R}" y1="${y(normal)}" y2="${y(normal)}"/>
-    <text class="normal-lbl" x="${W - R}" y="${y(normal) - 6}" text-anchor="end">normal ${money(normal, cur)}</text>` : "";
-  const anim = chartDrawn.has(id) ? "" : " anim";
-  chartDrawn.add(id);
-  el.innerHTML = head + `<svg class="chart${anim}" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img"
-      aria-label="Cheapest fare at each of ${pts.length} checks, from ${money(min, cur)}">
-    <defs><linearGradient id="cg${id}" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" class="ga"/><stop offset="1" class="gb"/></linearGradient></defs>
-    ${grid}${norm}
-    ${area ? `<path class="area" d="${area}" fill="url(#cg${id})"/>` : ""}
-    ${pts.length > 1 ? `<path class="line" d="${line}"/>` : ""}
-    ${dots}${xl}
-  </svg>
-  ${pts.length < 3 ? `<p class="chart__empty">Only ${pts.length} check${pts.length > 1 ? "s" : ""} so far. A new point is added every check.</p>` : ""}`;
+  const norm = normal != null ? `<line class="normal" x1="${L}" x2="${W - R}" y1="${py(normal)}" y2="${py(normal)}"/>
+      <text class="normal-lbl" x="${W - R}" y="${py(normal) - 6}" text-anchor="end">normal ${money(normal, cur)}</text>` : "";
+  const anim = chartDrawn.has(id + mode) ? "" : " anim";
+  chartDrawn.add(id + mode);
+  el.innerHTML = head + `<div class="chart__wrap">
+    <svg class="chart${anim}${line ? "" : " chart--dots"}" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img"
+        aria-label="${mode === "days" ? "Cheapest fare by departure date" : "Cheapest fare at each check"}, lowest ${money(min, cur)}">
+      <defs><linearGradient id="cg${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="ga"/><stop offset="1" class="gb"/></linearGradient></defs>
+      ${yAxis.join("")}${xAxis}${norm}
+      <line class="axisline" x1="${L}" x2="${L}" y1="${T}" y2="${H - B}"/>
+      <line class="axisline" x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}"/>
+      <text class="axis-title" x="${(L + W - R) / 2}" y="${H - 8}" text-anchor="middle">${esc(xTitle)}</text>
+      <text class="axis-title" transform="translate(16 ${(T + H - B) / 2}) rotate(-90)" text-anchor="middle">Cheapest fare (${cur === "cad" ? "CA$" : "US$"})</text>
+      ${area ? `<path class="area" d="${area}" fill="url(#cg${id})"/>` : ""}
+      ${path ? `<path class="line" d="${path}"/>` : ""}
+      <line class="cross" x1="0" x2="0" y1="${T}" y2="${H - B}" visibility="hidden"/>
+      ${dots}
+      <rect class="hit" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}"/>
+    </svg>
+    <div class="chart__tip" hidden></div>
+  </div>`;
+  wire();
+
+  // ---- hover / tap: nearest point by x
+  const svg = el.querySelector("svg"), tip = el.querySelector(".chart__tip"), cross = svg.querySelector(".cross");
+  const groups = [...svg.querySelectorAll(".pt")];
+  let active = -1;
+  const show = (ev) => {
+    const box = svg.getBoundingClientRect(), k = W / box.width;
+    const mx = (ev.clientX - box.left) * k;
+    let best = 0, bd = Infinity;
+    pts.forEach((p, i) => { const d = Math.abs(px(p.x) - mx); if (d < bd) { bd = d; best = i; } });
+    if (best !== active) { groups[active]?.classList.remove("hot"); groups[best].classList.add("hot"); active = best; }
+    const p = pts[best], cx = px(p.x), cy = py(p.price);
+    cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); cross.setAttribute("visibility", "visible");
+    tip.innerHTML = p.tip; tip.hidden = false;
+    const left = cx / k, top = cy / k, tw = tip.offsetWidth;
+    tip.style.left = `${Math.min(Math.max(left - tw / 2, 0), box.width - tw)}px`;
+    tip.style.top = `${Math.max(top - tip.offsetHeight - 14, 0)}px`;
+  };
+  const hide = () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); groups[active]?.classList.remove("hot"); active = -1; };
+  svg.addEventListener("pointermove", show);
+  svg.addEventListener("pointerdown", show);
+  svg.addEventListener("pointerleave", hide);
 }
 // Redraw a chart whenever its box changes width (first layout, window resize, theme/font changes).
 const chartWidths = new Map();

@@ -153,6 +153,15 @@ async def watch_history(watch_id: int):
     return db.history(watch_id)
 
 
+@app.get("/api/watches/{watch_id}/days")
+async def watch_days(watch_id: int):
+    """Latest known cheapest fare for each departure day (built up across checks)."""
+    w = db.get_watch(watch_id)
+    if not w:
+        raise HTTPException(404, "No such watch")
+    return [{"date": k, **v} for k, v in sorted((w.get("snapshot") or {}).items())]
+
+
 @app.post("/api/notify/test")
 async def notify_test():
     try:

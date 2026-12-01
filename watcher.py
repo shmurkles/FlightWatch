@@ -55,7 +55,7 @@ async def check_watch(w: dict, *, force: bool = True, send: bool = True) -> dict
 
     new_low = best is not None and (prev_best is None or best_price < prev_best)
     db.record_check(w["id"], best_price, best, new_low)
-    db.set_snapshot(w["id"], {k: {"price": v["price"], "level": v["level"]} for k, v in snap.items()})
+    db.set_snapshot(w["id"], _merge_snapshot(w.get("snapshot") or {}, snap))
 
     events = []  # (priority, kind, fare, note)
     # 1) New low for the whole window.
@@ -140,6 +140,20 @@ async def check_watch(w: dict, *, force: bool = True, send: bool = True) -> dict
                 "alerts_sent": len(sent), "note": note,
                 "best": _compact(best),
             }}
+
+
+def _merge_snapshot(old: dict, snap: dict) -> dict:
+    """Cheapest fare per departure day, kept across checks: each check only prices some days,
+    so days it didn't reach keep their last known price (with when it was seen). Past days drop off."""
+    today = date.today().isoformat()
+    now = time.time()
+    out = {k: v for k, v in old.items() if k >= today}
+    for k, v in snap.items():
+        f = v["fare"]
+        out[k] = {"price": v["price"], "level": v["level"], "seen": now,
+                  "return_at": (f.get("return_at") or "")[:10] or None, "airline": f.get("airline"),
+                  "stops": f.get("stops_out"), "route": f"{f['origin']}-{f['destination']}"}
+    return out
 
 
 def _compact(f: dict | None) -> dict | None:
