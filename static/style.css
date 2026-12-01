@@ -340,3 +340,57 @@ button.pill--danger:hover { border-color: #e5484d; color: #fff; background: #e54
 .vs.high { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
 .fare-link { display: block; margin-top: 8px; font-size: 12.5px; font-weight: 600; color: var(--accent); text-decoration: none; }
 .fare-link:hover { text-decoration: underline; }
+
+/* ---------- cheapest-now box, v2: stacked sections ---------- */
+.watch__side.pb { text-align: left; width: 270px; max-width: none; padding: 0; overflow: hidden;
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--accent) 10%, transparent); }
+.pb > * { padding: 12px 16px; }
+.pb > * + * { border-top: 1px solid var(--line); }
+.pb__head { background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 12%, var(--card)), color-mix(in srgb, var(--accent-2) 8%, var(--card))); }
+.pb__head .best { font-size: 34px; margin: 2px 0 6px; }
+.pb__head .vs { margin-top: 0; }
+.pb__empty { font-size: 13px; color: var(--muted); }
+.pb__facts { margin: 0; display: grid; gap: 7px; }
+.pb__fact { display: grid; grid-template-columns: 62px 1fr; gap: 8px; font-size: 13px; }
+.pb__fact dt { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; padding-top: 2px; }
+.pb__fact dd { margin: 0; font-weight: 600; }
+.pb__compare { display: grid; gap: 6px; background: var(--bg2); font-size: 13px; }
+.pb__compare:empty { display: none; }
+.pb__compare div { display: flex; justify-content: space-between; gap: 10px; }
+.pb__compare span { color: var(--muted); }
+.pb__compare b.good { color: var(--good); }
+.pb__link { display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 700; color: var(--accent);
+  text-decoration: none; transition: background .2s; }
+.pb__link span { transition: transform .25s cubic-bezier(.34,1.56,.64,1); }
+.pb__link:hover { background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
+.pb__link:hover span { transform: translateX(5px); }
+
+/* ---------- price history chart ---------- */
+.watch__chart { grid-column: 1 / -1; padding: 14px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); }
+.watch__chart:empty { display: none; }
+.chart__head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+.chart__legend { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.lg { display: inline-block; width: 16px; height: 0; border-top: 3px solid var(--accent); margin-left: 8px; border-radius: 2px; }
+.lg--normal { border-top: 2px dashed var(--warn); }
+.lg--low { width: 9px; height: 9px; border: 0; border-radius: 50%; background: var(--good); }
+.chart { display: block; max-width: 100%; height: auto; overflow: visible; }
+.chart .grid { stroke: var(--line); stroke-width: 1; }
+.chart .axis { fill: var(--muted); font-size: 11px; }
+.chart .normal { stroke: var(--warn); stroke-width: 1.5; stroke-dasharray: 5 5; }
+.chart .normal-lbl { fill: var(--warn); font-size: 11px; font-weight: 700; }
+.chart .ga { stop-color: var(--accent); stop-opacity: .28; }
+.chart .gb { stop-color: var(--accent); stop-opacity: 0; }
+.chart .line { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.chart .pt circle { fill: var(--card); stroke: var(--accent); stroke-width: 2.5; transition: r .2s; }
+.chart .pt:hover circle { r: 7; }
+.chart .pt--low circle { fill: var(--good); stroke: var(--card); stroke-width: 2; }
+.chart .val { fill: var(--ink); font-size: 12px; font-weight: 700; paint-order: stroke; stroke: var(--card); stroke-width: 4px; }
+.chart .pt--low .val { fill: var(--good); }
+.chart__empty { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
+.chart.anim .line { stroke-dasharray: 3000; stroke-dashoffset: 3000; animation: draw 1.4s ease forwards; }
+.chart.anim .area { opacity: 0; animation: fadeIn .8s ease .6s forwards; }
+.chart.anim .pt { opacity: 0; animation: fadeIn .4s ease forwards; animation-delay: calc(.3s + var(--d) * .15s); }
+@keyframes fadeIn { to { opacity: 1; } }
+@media (max-width: 640px) { .watch__side.pb { width: auto; } }
+@media (prefers-reduced-motion: reduce) { .chart.anim .line, .chart.anim .area, .chart.anim .pt { animation: none; opacity: 1; stroke-dashoffset: 0; } }
+.chart .tick { stroke: var(--line); }

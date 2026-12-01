@@ -426,28 +426,116 @@ function priceBox(w) {
   const lastOk = (w.runs || []).find((r) => r.status === "ok" && r.summary);
   const b = lastOk?.summary?.best;
   const day = (d) => fmtDate(d, { month: "short", day: "numeric" });
-  let body;
-  if (b) {
-    const airline = state.airlineNames[b.airline] || (b.airline_names || []).join(" + ") || b.airline || "";
-    const vs = b.pct_below == null ? `<span class="vs">No usual price to compare yet</span>`
-      : b.pct_below >= 0.05 ? `<span class="vs good">−${Math.round(b.pct_below * 100)}% vs normal (${money(b.expected, cur)})</span>`
-      : b.pct_below > -0.05 ? `<span class="vs">About the normal price (${money(b.expected, cur)})</span>`
-      : `<span class="vs high">+${Math.round(-b.pct_below * 100)}% above normal (${money(b.expected, cur)})</span>`;
-    body = `<div class="watch__label">Cheapest right now</div>
-      <div class="best">${money(b.price, cur)}</div>
-      <div class="fare-line">${esc(b.route.replace("-", " → "))}</div>
-      <div class="fare-line">${esc(day(b.departure_at))}${b.return_at ? " – " + esc(day(b.return_at)) : " · one way"}${b.stops != null ? " · " + esc(stopsText(b.stops)) : ""}</div>
-      ${airline ? `<div class="fare-line">${esc(airline)}</div>` : ""}
-      ${vs}
-      ${w.best_price != null && w.best_price < b.price ? `<div class="fare-line muted">Lowest ever seen: ${money(w.best_price, cur)}</div>` : ""}
-      ${b.google_url ? `<a class="fare-link" href="${esc(b.google_url)}" target="_blank" rel="noopener">View on Google Flights →</a>` : ""}`;
-  } else {
-    body = `<div class="watch__label">Cheapest right now</div>
-      <div class="best">${w.best_price != null ? money(w.best_price, cur) : "—"}</div>
-      <div class="fare-line muted">${w.running_since ? "Shows up when this check finishes" : "Shows up after the first check"}</div>`;
+  if (!b) {
+    return `<aside class="watch__side pb">
+      <div class="pb__head"><div class="watch__label">Cheapest right now</div>
+        <div class="best">${w.best_price != null ? money(w.best_price, cur) : "—"}</div></div>
+      <div class="pb__empty">${w.running_since ? "Shows up when this check finishes" : "Shows up after the first check"}</div>
+    </aside>`;
   }
-  return `<div class="watch__side">${body}<svg class="spark" data-spark="${w.id}" viewBox="0 0 140 28"></svg></div>`;
+  const airline = state.airlineNames[b.airline] || (b.airline_names || []).join(" + ") || b.airline || "";
+  const vs = b.pct_below == null ? `<span class="vs">No normal price to compare yet</span>`
+    : b.pct_below >= 0.05 ? `<span class="vs good">▼ ${Math.round(b.pct_below * 100)}% below normal</span>`
+    : b.pct_below > -0.05 ? `<span class="vs">≈ the normal price</span>`
+    : `<span class="vs high">▲ ${Math.round(-b.pct_below * 100)}% above normal</span>`;
+  const fact = (k, v) => v ? `<div class="pb__fact"><dt>${k}</dt><dd>${esc(v)}</dd></div>` : "";
+  const lowest = w.best_price != null && w.best_price < b.price;
+  return `<aside class="watch__side pb">
+    <div class="pb__head">
+      <div class="watch__label">Cheapest right now</div>
+      <div class="best">${money(b.price, cur)}</div>
+      ${vs}
+    </div>
+    <dl class="pb__facts">
+      ${fact("Route", b.route.replace("-", " → "))}
+      ${fact("Dates", `${day(b.departure_at)}${b.return_at ? " – " + day(b.return_at) : " · one way"}`)}
+      ${fact("Stops", b.stops != null ? stopsText(b.stops) : "")}
+      ${fact("Airline", airline)}
+    </dl>
+    <div class="pb__compare">
+      ${b.expected != null ? `<div><span>Normal price</span><b>${money(b.expected, cur)}</b></div>` : ""}
+      ${lowest ? `<div><span>Lowest ever seen</span><b class="good">${money(w.best_price, cur)}</b></div>` : ""}
+    </div>
+    ${b.google_url ? `<a class="pb__link" href="${esc(b.google_url)}" target="_blank" rel="noopener">View on Google Flights <span>→</span></a>` : ""}
+  </aside>`;
 }
+
+// Price history: the cheapest fare found at each check, with the normal price for reference.
+const chartData = new Map();   // watch id -> {w, pts}
+const chartDrawn = new Set();  // animate a chart only the first time it appears
+async function loadChart(w) {
+  let pts = [];
+  try { pts = (await api(`/api/watches/${w.id}/history`)).filter((h) => h.best_price != null); } catch {}
+  chartData.set(w.id, { w, pts });
+  drawChart(w.id);
+}
+function drawChart(id) {
+  const el = document.querySelector(`[data-chart="${id}"]`);
+  const data = chartData.get(id);
+  if (!el || !data) return;
+  const { w, pts } = data;
+  const cur = w.params.currency || "usd";
+  const head = `<div class="chart__head"><div class="watch__label">Price history</div>
+    <div class="chart__legend"><span class="lg lg--line"></span>Cheapest at each check
+    <span class="lg lg--normal"></span>Normal price <span class="lg lg--low"></span>Lowest</div></div>`;
+  if (!pts.length) { el.innerHTML = head + `<p class="chart__empty">Fills in as checks run.</p>`; return; }
+  const normal = (w.runs || []).find((r) => r.status === "ok" && r.summary?.best)?.summary.best.expected;
+  const W = Math.max(300, Math.round(el.clientWidth - 30)), H = 190, L = 66, R = 18, T = 22, B = 34;
+  const vals = pts.map((p) => p.best_price).concat(normal != null ? [normal] : []);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  const pad = (hi - lo) * 0.15 || hi * 0.08; lo = Math.max(0, lo - pad); hi += pad;
+  // Checks are evenly spaced (not by time), so checks minutes apart never pile on top of each other.
+  const n = pts.length;
+  const x = (i) => n === 1 ? L + (W - L - R) / 2 : L + 12 + (i / (n - 1)) * (W - L - R - 24);
+  const y = (v) => T + ((hi - v) / (hi - lo)) * (H - T - B);
+  // Y grid: 4 round-number lines.
+  const step = [5, 10, 20, 25, 50, 100, 200, 250, 500, 1000].find((s) => (hi - lo) / s <= 4) || 1000;
+  const ticks = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) ticks.push(v);
+  const grid = ticks.map((v) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/>
+    <text class="axis" x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${money(v, cur)}</text>`).join("");
+  // X labels: first, last, and one in the middle when there's room.
+  const when = (t) => new Date(t * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  // Date labels at least ~110px apart, always including the latest check.
+  const every = Math.max(1, Math.ceil(110 / ((W - L - R) / Math.max(1, n - 1))));
+  const xi = pts.map((_, i) => i).filter((i) => i === n - 1 || (i % every === 0 && n - 1 - i >= every));
+  const xl = xi.map((i) => `<line class="tick" x1="${x(i)}" x2="${x(i)}" y1="${H - B}" y2="${H - B + 4}"/>
+    <text class="axis" x="${x(i)}" y="${H - 12}" text-anchor="middle">${esc(when(pts[i].checked_at))}</text>`).join("");
+  const line = pts.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.best_price).toFixed(1)}`).join(" ");
+  const area = n > 1 ? `${line} L${x(n - 1)},${H - B} L${x(0)},${H - B} Z` : "";
+  const min = Math.min(...pts.map((p) => p.best_price));
+  const showAll = pts.length <= 8;
+  const dots = pts.map((p, i) => {
+    const isLow = p.best_price === min, isLast = i === pts.length - 1;
+    const label = showAll || isLow || isLast;
+    return `<g class="pt${isLow ? " pt--low" : ""}" style="--d:${i}">
+      <circle cx="${x(i)}" cy="${y(p.best_price)}" r="${isLow ? 5.5 : 4}"><title>${esc(when(p.checked_at))}: ${money(p.best_price, cur)}</title></circle>
+      ${label ? `<text class="val" x="${x(i)}" y="${y(p.best_price) - 10}" text-anchor="middle">${money(p.best_price, cur)}</text>` : ""}
+    </g>`;
+  }).join("");
+  const norm = normal != null ? `<line class="normal" x1="${L}" x2="${W - R}" y1="${y(normal)}" y2="${y(normal)}"/>
+    <text class="normal-lbl" x="${W - R}" y="${y(normal) - 6}" text-anchor="end">normal ${money(normal, cur)}</text>` : "";
+  const anim = chartDrawn.has(id) ? "" : " anim";
+  chartDrawn.add(id);
+  el.innerHTML = head + `<svg class="chart${anim}" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img"
+      aria-label="Cheapest fare at each of ${pts.length} checks, from ${money(min, cur)}">
+    <defs><linearGradient id="cg${id}" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" class="ga"/><stop offset="1" class="gb"/></linearGradient></defs>
+    ${grid}${norm}
+    ${area ? `<path class="area" d="${area}" fill="url(#cg${id})"/>` : ""}
+    ${pts.length > 1 ? `<path class="line" d="${line}"/>` : ""}
+    ${dots}${xl}
+  </svg>
+  ${pts.length < 3 ? `<p class="chart__empty">Only ${pts.length} check${pts.length > 1 ? "s" : ""} so far. A new point is added every check.</p>` : ""}`;
+}
+// Redraw a chart whenever its box changes width (first layout, window resize, theme/font changes).
+const chartWidths = new Map();
+const chartObserver = new ResizeObserver((entries) => {
+  for (const e of entries) {
+    const id = +e.target.dataset.chart, wNow = Math.round(e.contentRect.width);
+    if (wNow && chartWidths.get(id) !== wNow) { chartWidths.set(id, wNow); drawChart(id); }
+  }
+});
 
 let watchTimer = null;
 async function loadStatusChips() {
@@ -498,6 +586,7 @@ async function loadWatches() {
         ${(w.events || []).length ? `<ul class="events">${w.events.map((e) => `<li><span class="ev ev-${esc(e.kind)}">${esc(evName[e.kind] || e.kind)}</span> ${esc(e.text)} <span class="muted">· ${esc(when(e.at))}</span></li>`).join("")}</ul>` : ""}
       </div>
       ${priceBox(w)}
+      <section class="watch__chart" data-chart="${w.id}"></section>
       <div class="watch__foot">
         <label class="sens">🔔 Alert me about
           <select data-act="sens">
@@ -515,7 +604,7 @@ async function loadWatches() {
   }).join("");
   box.querySelectorAll(".watch").forEach((el) => { if (openLogs.has(el.dataset.id)) el.querySelector("details.runlog")?.setAttribute("open", ""); });
   requestAnimationFrame(() => box.classList.add("settled"));
-  for (const w of list) drawSpark(w.id);
+  for (const w of list) { chartWidths.delete(w.id); chartObserver.observe(box.querySelector(`[data-chart="${w.id}"]`)); drawChart(w.id); loadChart(w); }
   box.querySelectorAll(".watch").forEach((row) => {
     const id = +row.dataset.id, w = list.find((x) => x.id === id);
     row.querySelector('[data-act="sens"]').onchange = async (e) => {
@@ -535,15 +624,6 @@ async function loadWatches() {
     };
   });
 }
-async function drawSpark(id) {
-  const svg = document.querySelector(`[data-spark="${id}"]`);
-  const pts = (await api(`/api/watches/${id}/history`)).filter((h) => h.best_price != null);
-  if (pts.length < 2) return;
-  const ys = pts.map((p) => p.best_price), lo = Math.min(...ys), hi = Math.max(...ys);
-  const d = pts.map((p, i) => `${i ? "L" : "M"}${(i / (pts.length - 1)) * 138 + 1},${hi === lo ? 14 : 26 - ((p.best_price - lo) / (hi - lo)) * 24}`).join(" ");
-  svg.innerHTML = `<path d="${d}"><title>${money(lo)} – ${money(hi)} over ${pts.length} checks</title></path>`;
-}
-
 // ---------- wiring ----------
 async function init() {
   startWaves();
