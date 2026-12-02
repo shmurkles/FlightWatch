@@ -491,10 +491,10 @@ function drawChart(id) {
   const el = document.querySelector(`[data-chart="${id}"]`);
   const data = chartData.get(id);
   if (!el || !data) return;
+  const { w } = data;
   const wcur = w.params.currency || "usd", cur = state.currency;
   const hist = data.hist.map((h) => ({ ...h, best_price: toCur(h.best_price, wcur) }));
   const days = data.days.map((d) => ({ ...d, price: toCur(d.price, wcur) }));
-  const { w } = data;
   const mode = chartMode.get(id) || (days.length >= 2 ? "days" : "time");
   const normal = toCur((w.runs || []).find((r) => r.status === "ok" && r.summary?.best)?.summary.best.expected, wcur);
 
