@@ -499,13 +499,14 @@ function drawChart(id) {
   const normal = toCur((w.runs || []).find((r) => r.status === "ok" && r.summary?.best)?.summary.best.expected, wcur);
 
   // ---- points for the chosen view: {x (0..1), price, tip, xlabel}
-  let pts = [], xTicks = [], xTitle, line;
+  let pts = [], xTicks = [], xTitle, line, slot = 0;
   if (mode === "days") {
     const p = w.params;
     const start = new Date(Math.max(new Date(p.date_from + "T12:00:00"), new Date(new Date().toDateString())));
     const lastDep = new Date(p.date_to + "T12:00:00");
     const shown = days.filter((d) => new Date(d.date + "T12:00:00") >= start && new Date(d.date + "T12:00:00") <= lastDep);
     const end = lastDep;
+    slot = 1 / Math.max(1, (end - start) / 864e5);   // one day's width, as a fraction of the axis
     const span = Math.max(1, (end - start) / 864e5);
     const pos = (iso) => (new Date(iso + "T12:00:00") - start) / 864e5 / span;
     const nightsOf = (d) => d.return_at ? Math.round((new Date(d.return_at + "T12:00:00") - new Date(d.date + "T12:00:00")) / 864e5) : null;
@@ -548,7 +549,7 @@ function drawChart(id) {
   const legend = line
     ? `<div class="chart__legend"><span class="lg lg--line"></span>Cheapest at each check
         ${normal != null ? `<span class="lg lg--normal"></span>Normal price` : ""} <span class="lg lg--low"></span>Lowest</div>`
-    : `<div class="chart__legend"><span class="lg lg--sw lv-high"></span>Above normal <span class="lg lg--sw lv-typical"></span>Normal <span class="lg lg--sw lv-deal"></span>Deal</div>`;
+    : `<div class="chart__legend"><span class="lg lg--sw lv-typical"></span>Cheapest round trip leaving that day <span class="lg lg--sw lv-deal"></span>Cheapest date</div>`;
   const head = `<div class="chart__head"><div class="watch__label">Price history</div>${tabs}${legend}</div>`;
   const wire = () => el.querySelectorAll(".chart__tabs button").forEach((btn) => btn.onclick = () => { chartMode.set(id, btn.dataset.mode); drawChart(id); });
   if (!pts.length) {
@@ -587,10 +588,10 @@ function drawChart(id) {
     const showVal = (line && pts.length <= 8) || p.price === min;
     const y0 = py(p.price), x1 = px(p.x), x2 = p.x2 != null ? px(p.x2) : null;
     const lbl = showVal ? `<text class="val" x="${x2 != null ? (x1 + x2) / 2 : x1}" y="${y0 - 11}" text-anchor="middle">${wm(p.price, cur)}</text>` : "";
-    if (!line) {   // a trip: bar from departure to return, a dot at the departure end
-      return `<g class="pt trip ${lv(p.level)}${cls}" style="--d:${Math.min(i, 40)}">
-        ${x2 != null ? `<line class="bar" x1="${x1}" x2="${x2}" y1="${y0}" y2="${y0}"/><line class="end" x1="${x2}" x2="${x2}" y1="${y0 - 5}" y2="${y0 + 5}"/>` : ""}
-        <circle cx="${x1}" cy="${y0}" r="${p.price === min ? 5 : 4}"/>${lbl}</g>`;
+    if (!line) {   // one bar per departure day: taller = pricier, the cheapest day in green
+      const bw = Math.max(3, Math.min(14, slot * (W - L - R - 20) * 0.8));
+      return `<g class="pt day${p.price === min ? " pt--low" : ""}" style="--d:${Math.min(i, 40)}">
+        <rect x="${x1 - bw / 2}" y="${y0}" width="${bw}" height="${Math.max(1, H - B - y0)}" rx="${Math.min(3, bw / 2)}"/>${lbl}</g>`;
     }
     return `<g class="pt${cls}" style="--d:${Math.min(i, 40)}"><circle cx="${x1}" cy="${y0}" r="${p.price === min ? r + 1.5 : r}"/>${lbl}</g>`;
   }).join("");
@@ -628,7 +629,7 @@ function drawChart(id) {
     pts.forEach((p, i) => {
       const a = px(p.x), b = p.x2 != null ? px(p.x2) : a;
       const dx = mx < a ? a - mx : mx > b ? mx - b : 0;
-      const d = line ? Math.abs(a - mx) : Math.hypot(dx, (py(p.price) - my) * 0.6);
+      const d = Math.abs(a - mx);
       if (d < bd) { bd = d; best = i; }
     });
     if (best !== active) { groups[active]?.classList.remove("hot"); groups[best].classList.add("hot"); active = best; }

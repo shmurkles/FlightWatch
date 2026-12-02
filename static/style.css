@@ -452,3 +452,11 @@ button.pill--danger:hover { border-color: #e5484d; color: #fff; background: #e54
 /* ---------- system status, now at the bottom of the page ---------- */
 .status-foot { margin: 40px 0 10px; padding: 16px 18px; border-radius: 16px; border: 1px dashed var(--line); }
 .status-foot .watch-meta { margin-top: 8px; }
+
+/* ---------- date view: plain bars ---------- */
+.chart .day rect { fill: var(--accent); opacity: .85; transition: opacity .15s; }
+.chart .day.pt--low rect { fill: var(--good); opacity: 1; }
+.chart .day.hot rect { opacity: 1; filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 60%, transparent)); }
+.chart--dots:hover .day:not(.hot) { opacity: .45; }
+.chart.anim .day rect { transform-box: fill-box; transform-origin: bottom; animation: grow .6s cubic-bezier(.34,1.56,.64,1) both; animation-delay: calc(var(--d) * 20ms); }
+@keyframes grow { from { transform: scaleY(0); } }
