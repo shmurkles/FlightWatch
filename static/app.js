@@ -511,22 +511,37 @@ function drawChart(id) {
     const pos = (iso) => (new Date(iso + "T12:00:00") - start) / 864e5 / span;
     const nightsOf = (d) => d.return_at ? Math.round((new Date(d.return_at + "T12:00:00") - new Date(d.date + "T12:00:00")) / 864e5) : null;
     const long = { weekday: "short", month: "short", day: "numeric" };
-    pts = shown.map((d) => ({
-      x: pos(d.date), x2: null, price: d.price, level: d.level, nights: nightsOf(d),
-      tip: `<div class="tip__trip"><span>Leave</span><b>${esc(dayLbl(d.date, long))}</b>
-          ${d.return_at ? `<span>Return</span><b>${esc(dayLbl(d.return_at, long))}</b>` : ""}</div>
-        <div class="tip__price">${wm(d.price, cur)}</div>
-        ${fareBits(d) ? `<div>${esc(fareBits(d))}</div>` : ""}
-        ${d.level === "mega" || d.level === "great" ? `<div class="tip__deal">${d.level === "mega" ? "🔥 Mega deal" : "✨ Great deal"}</div>` : ""}
-        <div class="tip__muted">${d.seen ? "Price seen " + esc(ago(d.seen)) : "From an earlier check"}</div>`,
-    }));
+    // One bar per week: the cheapest trip leaving that week. (Checks price dates a day or two
+    // apart, which looked like duplicates when drawn per day.)
+    const weeks = new Map();
+    for (const d of shown) {
+      const wk = Math.floor((new Date(d.date + "T12:00:00") - start) / (7 * 864e5));
+      const g = weeks.get(wk) || { wk, best: null, n: 0 };
+      g.n += 1;
+      if (!g.best || d.price < g.best.price) g.best = d;
+      weeks.set(wk, g);
+    }
+    slot = 7 / span;
+    pts = [...weeks.values()].sort((x, y) => x.wk - y.wk).map(({ wk, best: d, n }) => {
+      const ws = new Date(start.getTime() + wk * 7 * 864e5), we = new Date(ws.getTime() + 6 * 864e5);
+      const mid = Math.min(1, (wk * 7 + 3.5) / span);
+      return {
+        x: mid, x2: null, price: d.price, level: d.level,
+        tip: `<div class="tip__muted">Week of ${esc(dayLbl(isoDay(ws)))} – ${esc(dayLbl(isoDay(we)))} · ${n} date${n > 1 ? "s" : ""} priced</div>
+          <div class="tip__price">${wm(d.price, cur)}</div>
+          <div class="tip__trip"><span>Leave</span><b>${esc(dayLbl(d.date, long))}</b>
+            ${d.return_at ? `<span>Return</span><b>${esc(dayLbl(d.return_at, long))}</b>` : ""}</div>
+          ${fareBits(d) ? `<div>${esc(fareBits(d))}</div>` : ""}
+          <div class="tip__muted">${d.seen ? "Price seen " + esc(ago(d.seen)) : "From an earlier check"}</div>`,
+      };
+    });
     // A tick on the 1st of each month (and the start).
     for (let m = new Date(start.getFullYear(), start.getMonth() + 1, 1); m <= end; m.setMonth(m.getMonth() + 1)) {
       const iso = isoDay(m);
       xTicks.push({ x: pos(iso), label: m.toLocaleDateString(undefined, { month: "short", ...(m.getMonth() === 0 ? { year: "numeric" } : {}) }) });
     }
     const totalDays = Math.round((lastDep - start) / 864e5) + 1;
-    xTitle = `Departure date · ${pts.length} of ${totalDays} days priced so far · lower is cheaper`;
+    xTitle = `Departure week · ${shown.length} of ${totalDays} days priced so far · lower is cheaper`;
     line = false;
   } else {
     const n = hist.length;
@@ -549,7 +564,7 @@ function drawChart(id) {
   const legend = line
     ? `<div class="chart__legend"><span class="lg lg--line"></span>Cheapest at each check
         ${normal != null ? `<span class="lg lg--normal"></span>Normal price` : ""} <span class="lg lg--low"></span>Lowest</div>`
-    : `<div class="chart__legend"><span class="lg lg--sw lv-typical"></span>Cheapest round trip leaving that day <span class="lg lg--sw lv-deal"></span>Cheapest date</div>`;
+    : `<div class="chart__legend"><span class="lg lg--sw lv-typical"></span>Cheapest round trip leaving that week <span class="lg lg--sw lv-deal"></span>Cheapest week</div>`;
   const head = `<div class="chart__head"><div class="watch__label">Price history</div>${tabs}${legend}</div>`;
   const wire = () => el.querySelectorAll(".chart__tabs button").forEach((btn) => btn.onclick = () => { chartMode.set(id, btn.dataset.mode); drawChart(id); });
   if (!pts.length) {
@@ -589,7 +604,7 @@ function drawChart(id) {
     const y0 = py(p.price), x1 = px(p.x), x2 = p.x2 != null ? px(p.x2) : null;
     const lbl = showVal ? `<text class="val" x="${x2 != null ? (x1 + x2) / 2 : x1}" y="${y0 - 11}" text-anchor="middle">${wm(p.price, cur)}</text>` : "";
     if (!line) {   // one bar per departure day: taller = pricier, the cheapest day in green
-      const bw = Math.max(3, Math.min(14, slot * (W - L - R - 20) * 0.8));
+      const bw = Math.max(3, Math.min(22, slot * (W - L - R - 20) * 0.75));
       return `<g class="pt day${p.price === min ? " pt--low" : ""}" style="--d:${Math.min(i, 40)}">
         <rect x="${x1 - bw / 2}" y="${y0}" width="${bw}" height="${Math.max(1, H - B - y0)}" rx="${Math.min(3, bw / 2)}"/>${lbl}</g>`;
     }
