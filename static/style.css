@@ -421,3 +421,34 @@ button.pill--danger:hover { border-color: #e5484d; color: #fff; background: #e54
 .chart__tip .tip__muted { opacity: .65; margin-top: 3px; }
 .chart--dots .pt circle { fill: var(--accent); stroke: var(--card); stroke-width: 1.5; }
 .chart--dots .pt--low circle, .chart--dots .pt--deal circle { fill: var(--good); }
+
+/* ---------- trips view: each round trip is a bar from departure to return ---------- */
+.chart .trip { --lv: var(--accent); }
+.chart .trip.lv-high { --lv: var(--warn); }
+.chart .trip.lv-deal { --lv: var(--good); }
+.chart .trip .bar { stroke: var(--lv); stroke-width: 5; stroke-linecap: round; opacity: .75; transition: stroke-width .15s, opacity .15s; }
+.chart .trip .end { stroke: var(--lv); stroke-width: 2; stroke-linecap: round; }
+.chart.chart--dots .trip circle { fill: var(--lv); stroke: var(--card); stroke-width: 1.5; }
+.chart .trip.pt--low .bar { stroke: var(--good); opacity: 1; stroke-width: 7; }
+.chart .trip.pt--low circle, .chart .trip.pt--low .end { fill: var(--good); stroke: var(--good); }
+.chart .trip.hot .bar { stroke-width: 9; opacity: 1; }
+.chart .trip.hot circle { r: 6; fill: var(--lv); stroke: var(--card); filter: none; }
+.chart--dots .pt:not(.hot) { transition: opacity .15s; }
+.chart--dots:hover .pt:not(.hot) { opacity: .35; }
+.lg--trip { width: 22px; border-top: 5px solid var(--muted); position: relative; }
+.lg--trip::before { content: ""; position: absolute; left: -2px; top: -7px; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+.lg--sw { width: 10px; height: 10px; border: 0; border-radius: 3px; }
+.lg.lv-high { background: var(--warn); } .lg.lv-typical { background: var(--accent); } .lg.lv-deal { background: var(--good); }
+.chart__tip .tip__trip { display: grid; grid-template-columns: auto 1fr; gap: 1px 8px; }
+.chart__tip .tip__trip span { opacity: .65; }
+.chart__tip .tip__price small { font-size: 12px; font-weight: 600; opacity: .7; }
+
+/* ---------- page-wide currency switch ---------- */
+.cur-toggle { display: inline-flex; padding: 3px; border-radius: 99px; background: var(--bg2); border: 1px solid var(--line); }
+.cur-toggle button { border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; font-weight: 700; padding: 5px 12px; border-radius: 99px; cursor: pointer; transition: background .2s, color .2s; }
+.cur-toggle button[aria-checked="true"] { background: var(--accent); color: #fff; }
+.cur-toggle button[aria-checked="false"]:hover { color: var(--ink); }
+
+/* ---------- system status, now at the bottom of the page ---------- */
+.status-foot { margin: 40px 0 10px; padding: 16px 18px; border-radius: 16px; border: 1px dashed var(--line); }
+.status-foot .watch-meta { margin-top: 8px; }

@@ -21,6 +21,10 @@
     <a class="brand" href="/"><span class="brand__plane">✈</span> Flight Watch</a>
     <span id="mode" class="badge" hidden></span>
     <span class="spacer"></span>
+    <div class="cur-toggle" id="cur_toggle" role="radiogroup" aria-label="Show prices in">
+      <button type="button" role="radio" data-cur="cad">CA$</button>
+      <button type="button" role="radio" data-cur="usd">US$</button>
+    </div>
     <button type="button" id="theme_toggle" class="theme-toggle" aria-label="Toggle dark mode">
       <span class="theme-toggle__knob"><span class="sun">☀</span><span class="moon">☾</span></span>
     </button>
@@ -40,7 +44,6 @@
         <button type="button" id="test_discord" class="link">Send test to Discord</button>
         <button type="button" id="add_watch" class="primary">+ New watch</button>
       </div>
-      <div class="watch-meta" id="watch_note"></div>
       <div id="watches"></div>
     </section>
 
@@ -56,7 +59,7 @@
           </select>
         </div>
         <span class="pill-muted">Economy · 1 adult</span>
-        <div class="seg"><select id="currency" aria-label="Currency"><option value="usd">USD $</option><option value="cad">CAD $</option></select></div>
+        <div class="seg" hidden><select id="currency" aria-label="Currency"><option value="usd">USD $</option><option value="cad">CAD $</option></select></div>
       </div>
 
       <div class="row places">
@@ -139,6 +142,10 @@
 
     <section id="results"></section>
 
+    <footer class="status-foot reveal">
+      <div class="watch__label">System status</div>
+      <div class="watch-meta" id="watch_note"></div>
+    </footer>
   </main>
 
   <dialog id="watch_dialog">

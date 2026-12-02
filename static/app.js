@@ -16,9 +16,13 @@ async function api(path, opts = {}) {
 }
 // Always label the currency (CA$ / US$), the way Google Flights and booking sites do.
 const money = (n, cur) => ((cur || state.currency) === "cad" ? "CA$" : "US$") + Math.round(n).toLocaleString("en-US");
+// Watches store prices in the currency they were created with; show them in the one picked up top.
+const toCur = (n, from) => n == null || from === state.currency || !state.cadPerUsd ? n
+  : from === "usd" ? n * state.cadPerUsd : n / state.cadPerUsd;
+const wm = (n, from) => from === state.currency || state.cadPerUsd ? money(toCur(n, from), state.currency) : money(n, from);
 // The same amount in the other currency, so prices compare at a glance with sites that use it.
 const otherMoney = (n) => {
-  const r = state.result?.meta?.cad_per_usd;
+  const r = state.result?.meta?.cad_per_usd || state.cadPerUsd;
   if (!r) return "";
   return state.currency === "cad" ? "≈ " + money(n / r, "usd") : "≈ " + money(n * r, "cad");
 };
@@ -112,7 +116,7 @@ function applyParams(p) {
   if (p.date_to) $("#date_to").value = p.date_to;
   $("#min_nights").value = p.min_nights ?? 5; $("#max_nights").value = p.max_nights ?? 9;
   $("#max_stops").value = p.max_stops ?? ""; $("#sort").value = p.sort || "destination";
-  if (p.currency) { $("#currency").value = p.currency; state.currency = p.currency; }
+  // (currency comes from the top-bar switch, not from saved form values)
   $("#google_fill").checked = !!p.google_fill;
   renderChips("origins"); renderChips("destinations"); syncTripType();
 }
@@ -388,7 +392,7 @@ function runLine(r, cur) {
   const parts = [
     `${s.fares} fares`,
     `${s.days_priced} of ${s.days_total} departure days priced`,
-    s.cheapest != null ? `cheapest ${money(s.cheapest, cur)}` : null,
+    s.cheapest != null ? `cheapest ${wm(s.cheapest, cur)}` : null,
     s.google_searched ? `${s.google_searched} Google searches` : null,
   ].filter(Boolean).join(" · ");
   return `✅ ${esc(parts)}`;
@@ -429,7 +433,7 @@ function priceBox(w) {
   if (!b) {
     return `<aside class="watch__side pb">
       <div class="pb__head"><div class="watch__label">Cheapest right now</div>
-        <div class="best">${w.best_price != null ? money(w.best_price, cur) : "—"}</div></div>
+        <div class="best">${w.best_price != null ? wm(w.best_price, cur) : "—"}</div></div>
       <div class="pb__empty">${w.running_since ? "Shows up when this check finishes" : "Shows up after the first check"}</div>
     </aside>`;
   }
@@ -443,7 +447,7 @@ function priceBox(w) {
   return `<aside class="watch__side pb">
     <div class="pb__head">
       <div class="watch__label">Cheapest right now</div>
-      <div class="best">${money(b.price, cur)}</div>
+      <div class="best">${wm(b.price, cur)}</div>
       ${vs}
     </div>
     <dl class="pb__facts">
@@ -453,8 +457,8 @@ function priceBox(w) {
       ${fact("Airline", airline)}
     </dl>
     <div class="pb__compare">
-      ${b.expected != null ? `<div><span>Normal price</span><b>${money(b.expected, cur)}</b></div>` : ""}
-      ${lowest ? `<div><span>Lowest ever seen</span><b class="good">${money(w.best_price, cur)}</b></div>` : ""}
+      ${b.expected != null ? `<div><span>Normal price</span><b>${wm(b.expected, cur)}</b></div>` : ""}
+      ${lowest ? `<div><span>Lowest ever seen</span><b class="good">${wm(w.best_price, cur)}</b></div>` : ""}
     </div>
     ${b.google_url ? `<a class="pb__link" href="${esc(b.google_url)}" target="_blank" rel="noopener">View on Google Flights <span>→</span></a>` : ""}
   </aside>`;
@@ -487,22 +491,32 @@ function drawChart(id) {
   const el = document.querySelector(`[data-chart="${id}"]`);
   const data = chartData.get(id);
   if (!el || !data) return;
-  const { w, hist, days } = data;
-  const cur = w.params.currency || "usd";
+  const wcur = w.params.currency || "usd", cur = state.currency;
+  const hist = data.hist.map((h) => ({ ...h, best_price: toCur(h.best_price, wcur) }));
+  const days = data.days.map((d) => ({ ...d, price: toCur(d.price, wcur) }));
+  const { w } = data;
   const mode = chartMode.get(id) || (days.length >= 2 ? "days" : "time");
-  const normal = (w.runs || []).find((r) => r.status === "ok" && r.summary?.best)?.summary.best.expected;
+  const normal = toCur((w.runs || []).find((r) => r.status === "ok" && r.summary?.best)?.summary.best.expected, wcur);
 
   // ---- points for the chosen view: {x (0..1), price, tip, xlabel}
   let pts = [], xTicks = [], xTitle, line;
   if (mode === "days") {
     const p = w.params;
-    const start = new Date(Math.max(new Date(p.date_from + "T12:00:00"), new Date(new Date().toDateString()))), end = new Date(p.date_to + "T12:00:00");
+    const start = new Date(Math.max(new Date(p.date_from + "T12:00:00"), new Date(new Date().toDateString())));
+    const lastDep = new Date(p.date_to + "T12:00:00");
+    const shown = days.filter((d) => new Date(d.date + "T12:00:00") >= start && new Date(d.date + "T12:00:00") <= lastDep);
+    // The axis runs to the last return date, so trips leaving near the end still fit.
+    const lastRet = shown.reduce((m, d) => d.return_at && d.return_at > m ? d.return_at : m, p.date_to);
+    const end = new Date(lastRet + "T12:00:00");
     const span = Math.max(1, (end - start) / 864e5);
     const pos = (iso) => (new Date(iso + "T12:00:00") - start) / 864e5 / span;
-    pts = days.filter((d) => pos(d.date) >= 0 && pos(d.date) <= 1).map((d) => ({
-      x: pos(d.date), price: d.price, level: d.level,
-      tip: `<b>${esc(dayLbl(d.date, { weekday: "short", month: "short", day: "numeric" }))}${d.return_at ? " → " + esc(dayLbl(d.return_at)) : ""}</b>
-        <div class="tip__price">${money(d.price, cur)}</div>
+    const nightsOf = (d) => d.return_at ? Math.round((new Date(d.return_at + "T12:00:00") - new Date(d.date + "T12:00:00")) / 864e5) : null;
+    const long = { weekday: "short", month: "short", day: "numeric" };
+    pts = shown.map((d) => ({
+      x: pos(d.date), x2: d.return_at ? pos(d.return_at) : null, price: d.price, level: d.level, nights: nightsOf(d),
+      tip: `<div class="tip__trip"><span>Leave</span><b>${esc(dayLbl(d.date, long))}</b>
+          ${d.return_at ? `<span>Return</span><b>${esc(dayLbl(d.return_at, long))}</b>` : ""}</div>
+        <div class="tip__price">${wm(d.price, cur)}${nightsOf(d) != null ? ` <small>· ${nightsOf(d)} nights</small>` : ""}</div>
         ${fareBits(d) ? `<div>${esc(fareBits(d))}</div>` : ""}
         ${d.level === "mega" || d.level === "great" ? `<div class="tip__deal">${d.level === "mega" ? "🔥 Mega deal" : "✨ Great deal"}</div>` : ""}
         <div class="tip__muted">${d.seen ? "Price seen " + esc(ago(d.seen)) : "From an earlier check"}</div>`,
@@ -512,7 +526,10 @@ function drawChart(id) {
       const iso = isoDay(m);
       xTicks.push({ x: pos(iso), label: m.toLocaleDateString(undefined, { month: "short", ...(m.getMonth() === 0 ? { year: "numeric" } : {}) }) });
     }
-    xTitle = `Departure date · ${days.length} of ${Math.round(span) + 1} days priced so far`;
+    const ns = [...new Set(pts.map((q) => q.nights).filter((n) => n != null))].sort((a, b) => a - b);
+    const stay = !ns.length ? "" : ns.length === 1 ? ` · every trip is ${ns[0]} nights` : ` · trips of ${ns[0]}–${ns[ns.length - 1]} nights`;
+    const totalDays = Math.round((lastDep - start) / 864e5) + 1;
+    xTitle = `Travel dates: each bar runs from departure to return${stay} · ${pts.length} of ${totalDays} departure days priced`;
     line = false;
   } else {
     const n = hist.length;
@@ -520,7 +537,7 @@ function drawChart(id) {
     pts = hist.map((h, i) => ({
       x: n === 1 ? 0.5 : i / (n - 1), price: h.best_price,
       tip: `<b>Check: ${esc(when(h.checked_at))}</b>
-        <div class="tip__price">${money(h.best_price, cur)}</div>
+        <div class="tip__price">${wm(h.best_price, cur)}</div>
         ${h.departure_at ? `<div>${esc(dayLbl(h.departure_at))}${h.return_at ? " – " + esc(dayLbl(h.return_at)) : ""}</div>` : ""}
         ${fareBits(h) ? `<div>${esc(fareBits(h))}</div>` : ""}`,
       label: when(h.checked_at),
@@ -532,8 +549,11 @@ function drawChart(id) {
   const tabs = `<div class="chart__tabs" role="tablist">
       <button type="button" role="tab" data-mode="days" class="${mode === "days" ? "on" : ""}">By departure date</button>
       <button type="button" role="tab" data-mode="time" class="${mode === "time" ? "on" : ""}">Over time</button></div>`;
-  const legend = `<div class="chart__legend">${line ? `<span class="lg lg--line"></span>Cheapest at each check` : `<span class="lg lg--dot"></span>Cheapest that day`}
-      ${normal != null ? `<span class="lg lg--normal"></span>Normal price` : ""} <span class="lg lg--low"></span>Lowest</div>`;
+  const legend = line
+    ? `<div class="chart__legend"><span class="lg lg--line"></span>Cheapest at each check
+        ${normal != null ? `<span class="lg lg--normal"></span>Normal price` : ""} <span class="lg lg--low"></span>Lowest</div>`
+    : `<div class="chart__legend"><span class="lg lg--trip"></span>One trip (leave → return)
+        <span class="lg lg--sw lv-high"></span>Above normal <span class="lg lg--sw lv-typical"></span>Normal <span class="lg lg--sw lv-deal"></span>Deal</div>`;
   const head = `<div class="chart__head"><div class="watch__label">Price history</div>${tabs}${legend}</div>`;
   const wire = () => el.querySelectorAll(".chart__tabs button").forEach((btn) => btn.onclick = () => { chartMode.set(id, btn.dataset.mode); drawChart(id); });
   if (!pts.length) {
@@ -542,8 +562,8 @@ function drawChart(id) {
   }
 
   // ---- geometry
-  const W = Math.max(320, Math.round(el.clientWidth - 30)), H = 260, L = 74, R = 20, T = 24, B = 58;
-  const vals = pts.map((p) => p.price).concat(normal != null ? [normal] : []);
+  const W = Math.max(320, Math.round(el.clientWidth - 30)), H = 270, L = 90, R = 20, T = 26, B = 58;
+  const vals = pts.map((p) => p.price).concat(normal != null && line ? [normal] : []);
   let lo = Math.min(...vals), hi = Math.max(...vals);
   const pad = (hi - lo) * 0.12 || hi * 0.08; lo = Math.max(0, lo - pad); hi += pad;
   const step = [5, 10, 20, 25, 50, 100, 200, 250, 500, 1000].find((s) => (hi - lo) / s <= 5) || 1000;
@@ -553,7 +573,7 @@ function drawChart(id) {
   const yAxis = [];
   for (let v = lo; v <= hi + 1e-9; v += step) yAxis.push(`<line class="grid" x1="${L}" x2="${W - R}" y1="${py(v)}" y2="${py(v)}"/>
       <line class="tick" x1="${L - 5}" x2="${L}" y1="${py(v)}" y2="${py(v)}"/>
-      <text class="axis" x="${L - 9}" y="${py(v) + 4}" text-anchor="end">${money(v, cur)}</text>`);
+      <text class="axis" x="${L - 9}" y="${py(v) + 4}" text-anchor="end">${wm(v, cur)}</text>`);
   if (mode === "time") {   // date labels at least ~120px apart, always the latest
     const n = pts.length, every = Math.max(1, Math.ceil(120 / ((W - L - R) / Math.max(1, n - 1))));
     xTicks = pts.map((p, i) => ({ i, p })).filter(({ i }) => i === n - 1 || (i % every === 0 && n - 1 - i >= every))
@@ -566,25 +586,32 @@ function drawChart(id) {
   const path = line && pts.length > 1 ? pts.map((p, i) => `${i ? "L" : "M"}${px(p.x).toFixed(1)},${py(p.price).toFixed(1)}`).join(" ") : "";
   const area = path ? `${path} L${px(pts[pts.length - 1].x)},${H - B} L${px(pts[0].x)},${H - B} Z` : "";
   const r = line ? 4.5 : pts.length > 120 ? 3 : 4;
+  const lv = (l) => l === "mega" || l === "great" ? "lv-deal" : l === "high" ? "lv-high" : "lv-typical";
   const dots = pts.map((p, i) => {
     const cls = p.price === min ? " pt--low" : p.level === "mega" || p.level === "great" ? " pt--deal" : "";
     const showVal = (line && pts.length <= 8) || p.price === min;
-    return `<g class="pt${cls}" style="--d:${Math.min(i, 40)}"><circle cx="${px(p.x)}" cy="${py(p.price)}" r="${p.price === min ? r + 1.5 : r}"/>
-      ${showVal ? `<text class="val" x="${px(p.x)}" y="${py(p.price) - 11}" text-anchor="middle">${money(p.price, cur)}</text>` : ""}</g>`;
+    const y0 = py(p.price), x1 = px(p.x), x2 = p.x2 != null ? px(p.x2) : null;
+    const lbl = showVal ? `<text class="val" x="${x2 != null ? (x1 + x2) / 2 : x1}" y="${y0 - 11}" text-anchor="middle">${wm(p.price, cur)}</text>` : "";
+    if (!line) {   // a trip: bar from departure to return, a dot at the departure end
+      return `<g class="pt trip ${lv(p.level)}${cls}" style="--d:${Math.min(i, 40)}">
+        ${x2 != null ? `<line class="bar" x1="${x1}" x2="${x2}" y1="${y0}" y2="${y0}"/><line class="end" x1="${x2}" x2="${x2}" y1="${y0 - 5}" y2="${y0 + 5}"/>` : ""}
+        <circle cx="${x1}" cy="${y0}" r="${p.price === min ? 5 : 4}"/>${lbl}</g>`;
+    }
+    return `<g class="pt${cls}" style="--d:${Math.min(i, 40)}"><circle cx="${x1}" cy="${y0}" r="${p.price === min ? r + 1.5 : r}"/>${lbl}</g>`;
   }).join("");
-  const norm = normal != null ? `<line class="normal" x1="${L}" x2="${W - R}" y1="${py(normal)}" y2="${py(normal)}"/>
-      <text class="normal-lbl" x="${W - R}" y="${py(normal) - 6}" text-anchor="end">normal ${money(normal, cur)}</text>` : "";
+  const norm = normal != null && line ? `<line class="normal" x1="${L}" x2="${W - R}" y1="${py(normal)}" y2="${py(normal)}"/>
+      <text class="normal-lbl" x="${W - R}" y="${py(normal) - 6}" text-anchor="end">normal ${wm(normal, cur)}</text>` : "";
   const anim = chartDrawn.has(id + mode) ? "" : " anim";
   chartDrawn.add(id + mode);
   el.innerHTML = head + `<div class="chart__wrap">
     <svg class="chart${anim}${line ? "" : " chart--dots"}" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img"
-        aria-label="${mode === "days" ? "Cheapest fare by departure date" : "Cheapest fare at each check"}, lowest ${money(min, cur)}">
+        aria-label="${mode === "days" ? "Cheapest fare by departure date" : "Cheapest fare at each check"}, lowest ${wm(min, cur)}">
       <defs><linearGradient id="cg${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="ga"/><stop offset="1" class="gb"/></linearGradient></defs>
       ${yAxis.join("")}${xAxis}${norm}
       <line class="axisline" x1="${L}" x2="${L}" y1="${T}" y2="${H - B}"/>
       <line class="axisline" x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}"/>
       <text class="axis-title" x="${(L + W - R) / 2}" y="${H - 8}" text-anchor="middle">${esc(xTitle)}</text>
-      <text class="axis-title" transform="translate(16 ${(T + H - B) / 2}) rotate(-90)" text-anchor="middle">Cheapest fare (${cur === "cad" ? "CA$" : "US$"})</text>
+      <text class="axis-title" transform="translate(14 ${(T + H - B) / 2}) rotate(-90)" text-anchor="middle">Cheapest fare (${cur === "cad" ? "CA$" : "US$"})</text>
       ${area ? `<path class="area" d="${area}" fill="url(#cg${id})"/>` : ""}
       ${path ? `<path class="line" d="${path}"/>` : ""}
       <line class="cross" x1="0" x2="0" y1="${T}" y2="${H - B}" visibility="hidden"/>
@@ -601,11 +628,16 @@ function drawChart(id) {
   let active = -1;
   const show = (ev) => {
     const box = svg.getBoundingClientRect(), k = W / box.width;
-    const mx = (ev.clientX - box.left) * k;
+    const mx = (ev.clientX - box.left) * k, my = (ev.clientY - box.top) * k;
     let best = 0, bd = Infinity;
-    pts.forEach((p, i) => { const d = Math.abs(px(p.x) - mx); if (d < bd) { bd = d; best = i; } });
+    pts.forEach((p, i) => {
+      const a = px(p.x), b = p.x2 != null ? px(p.x2) : a;
+      const dx = mx < a ? a - mx : mx > b ? mx - b : 0;
+      const d = line ? Math.abs(a - mx) : Math.hypot(dx, (py(p.price) - my) * 0.6);
+      if (d < bd) { bd = d; best = i; }
+    });
     if (best !== active) { groups[active]?.classList.remove("hot"); groups[best].classList.add("hot"); active = best; }
-    const p = pts[best], cx = px(p.x), cy = py(p.price);
+    const p = pts[best], cx = p.x2 != null ? (px(p.x) + px(p.x2)) / 2 : px(p.x), cy = py(p.price);
     cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); cross.setAttribute("visibility", "visible");
     tip.innerHTML = p.tip; tip.hidden = false;
     const left = cx / k, top = cy / k, tw = tip.offsetWidth;
@@ -629,6 +661,7 @@ const chartObserver = new ResizeObserver((entries) => {
 let watchTimer = null;
 async function loadStatusChips() {
   let st; try { st = await api("/api/status"); } catch { return; }
+  if (st.cad_per_usd) state.cadPerUsd = st.cad_per_usd;
   const hb = st.heartbeat || {};
   // Busy with a long check counts as alive; only a silent, idle checker is a problem.
   const alive = st.checking > 0 || (hb.scheduler && Date.now() / 1000 - hb.scheduler < 180);
@@ -713,6 +746,16 @@ async function loadWatches() {
     };
   });
 }
+// One currency for the whole page: watches, charts, preview results and the form.
+function setCurrency(cur, user) {
+  state.currency = cur; $("#currency").value = cur;
+  document.querySelectorAll("#cur_toggle button").forEach((b) => b.setAttribute("aria-checked", b.dataset.cur === cur));
+  if (!user) return;
+  localStorage.setItem("fw.cur", cur);
+  loadWatches();
+  if (state.result) runSearch();
+}
+
 // ---------- wiring ----------
 async function init() {
   startWaves();
@@ -730,8 +773,9 @@ async function init() {
 
   const [st, names] = await Promise.all([api("/api/status"), api("/api/airlines").catch(() => ({}))]);
   state.airlineNames = names;
-  if (!saved?.currency) { state.currency = st.currency; $("#currency").value = st.currency; }
-  $("#currency").onchange = () => { state.currency = $("#currency").value; if (state.result) runSearch(); };
+  state.cadPerUsd = st.cad_per_usd;
+  setCurrency(localStorage.getItem("fw.cur") || saved?.currency || st.currency, false);
+  document.querySelectorAll("#cur_toggle button").forEach((b) => b.onclick = () => setCurrency(b.dataset.cur, true));
   state.googleMax = st.google_max_searches; state.googleDelay = st.google_delay_seconds;
   $("#google_fill_label").hidden = !st.google;
   $("#google_fill").onchange = runSearch;

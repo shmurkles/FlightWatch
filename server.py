@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 import config
 import db
 import deals
+import fx
 import gflights
 import notify
 import search
@@ -63,7 +64,15 @@ async def status():
         "heartbeat": watcher.heartbeat,
         "checking": len(watcher.running),   # the checker is busy (not dead) while a long check runs
         "trickle_minutes": config.TRICKLE_MINUTES,
+        "cad_per_usd": _cad_per_usd(),
     }
+
+
+def _cad_per_usd():
+    try:
+        return fx.rate("cad")
+    except Exception:
+        return None
 
 
 @app.get("/api/places")
