@@ -505,18 +505,16 @@ function drawChart(id) {
     const start = new Date(Math.max(new Date(p.date_from + "T12:00:00"), new Date(new Date().toDateString())));
     const lastDep = new Date(p.date_to + "T12:00:00");
     const shown = days.filter((d) => new Date(d.date + "T12:00:00") >= start && new Date(d.date + "T12:00:00") <= lastDep);
-    // The axis runs to the last return date, so trips leaving near the end still fit.
-    const lastRet = shown.reduce((m, d) => d.return_at && d.return_at > m ? d.return_at : m, p.date_to);
-    const end = new Date(lastRet + "T12:00:00");
+    const end = lastDep;
     const span = Math.max(1, (end - start) / 864e5);
     const pos = (iso) => (new Date(iso + "T12:00:00") - start) / 864e5 / span;
     const nightsOf = (d) => d.return_at ? Math.round((new Date(d.return_at + "T12:00:00") - new Date(d.date + "T12:00:00")) / 864e5) : null;
     const long = { weekday: "short", month: "short", day: "numeric" };
     pts = shown.map((d) => ({
-      x: pos(d.date), x2: d.return_at ? pos(d.return_at) : null, price: d.price, level: d.level, nights: nightsOf(d),
+      x: pos(d.date), x2: null, price: d.price, level: d.level, nights: nightsOf(d),
       tip: `<div class="tip__trip"><span>Leave</span><b>${esc(dayLbl(d.date, long))}</b>
           ${d.return_at ? `<span>Return</span><b>${esc(dayLbl(d.return_at, long))}</b>` : ""}</div>
-        <div class="tip__price">${wm(d.price, cur)}${nightsOf(d) != null ? ` <small>· ${nightsOf(d)} nights</small>` : ""}</div>
+        <div class="tip__price">${wm(d.price, cur)}</div>
         ${fareBits(d) ? `<div>${esc(fareBits(d))}</div>` : ""}
         ${d.level === "mega" || d.level === "great" ? `<div class="tip__deal">${d.level === "mega" ? "🔥 Mega deal" : "✨ Great deal"}</div>` : ""}
         <div class="tip__muted">${d.seen ? "Price seen " + esc(ago(d.seen)) : "From an earlier check"}</div>`,
@@ -526,10 +524,8 @@ function drawChart(id) {
       const iso = isoDay(m);
       xTicks.push({ x: pos(iso), label: m.toLocaleDateString(undefined, { month: "short", ...(m.getMonth() === 0 ? { year: "numeric" } : {}) }) });
     }
-    const ns = [...new Set(pts.map((q) => q.nights).filter((n) => n != null))].sort((a, b) => a - b);
-    const stay = !ns.length ? "" : ns.length === 1 ? ` · every trip is ${ns[0]} nights` : ` · trips of ${ns[0]}–${ns[ns.length - 1]} nights`;
     const totalDays = Math.round((lastDep - start) / 864e5) + 1;
-    xTitle = `Travel dates: each bar runs from departure to return${stay} · ${pts.length} of ${totalDays} departure days priced`;
+    xTitle = `Departure date · ${pts.length} of ${totalDays} days priced so far · lower is cheaper`;
     line = false;
   } else {
     const n = hist.length;
@@ -552,8 +548,7 @@ function drawChart(id) {
   const legend = line
     ? `<div class="chart__legend"><span class="lg lg--line"></span>Cheapest at each check
         ${normal != null ? `<span class="lg lg--normal"></span>Normal price` : ""} <span class="lg lg--low"></span>Lowest</div>`
-    : `<div class="chart__legend"><span class="lg lg--trip"></span>One trip (leave → return)
-        <span class="lg lg--sw lv-high"></span>Above normal <span class="lg lg--sw lv-typical"></span>Normal <span class="lg lg--sw lv-deal"></span>Deal</div>`;
+    : `<div class="chart__legend"><span class="lg lg--sw lv-high"></span>Above normal <span class="lg lg--sw lv-typical"></span>Normal <span class="lg lg--sw lv-deal"></span>Deal</div>`;
   const head = `<div class="chart__head"><div class="watch__label">Price history</div>${tabs}${legend}</div>`;
   const wire = () => el.querySelectorAll(".chart__tabs button").forEach((btn) => btn.onclick = () => { chartMode.set(id, btn.dataset.mode); drawChart(id); });
   if (!pts.length) {
