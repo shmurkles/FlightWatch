@@ -37,6 +37,11 @@ GOOGLE_MAX_SEARCHES = int(os.environ.get("GOOGLE_MAX_SEARCHES", "12"))  # per ro
 GOOGLE_DELAY_SECONDS = float(os.environ.get("GOOGLE_DELAY_SECONDS", "5"))
 # Slow background collection for watched routes only (see watcher.trickle).
 TRICKLE_MINUTES = float(os.environ.get("TRICKLE_MINUTES", "30"))
+# Discord alerts: at most one per watch in this many hours, and only when the cheapest fare
+# is at least ALERT_MIN_DROP below the last alert (that comparison resets after ALERT_RESET_DAYS).
+ALERT_MIN_HOURS = float(os.environ.get("ALERT_MIN_HOURS", "23"))
+ALERT_MIN_DROP = float(os.environ.get("ALERT_MIN_DROP", "0.03"))
+ALERT_RESET_DAYS = float(os.environ.get("ALERT_RESET_DAYS", "7"))
 TRICKLE_SEARCHES = int(os.environ.get("TRICKLE_SEARCHES", "2"))       # Google searches per run
 TRICKLE_MAX_AGE_HOURS = float(os.environ.get("TRICKLE_MAX_AGE_HOURS", "24"))
 GOOGLE_DAILY_CAP = int(os.environ.get("GOOGLE_DAILY_CAP", "100"))      # trickle searches per day

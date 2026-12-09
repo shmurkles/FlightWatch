@@ -52,6 +52,15 @@ def init() -> None:
             c.execute("ALTER TABLE watches ADD COLUMN sensitivity TEXT DEFAULT 'deals'")
         if "snapshot" not in cols:
             c.execute("ALTER TABLE watches ADD COLUMN snapshot TEXT")
+        if "last_alert_at" not in cols:
+            c.execute("ALTER TABLE watches ADD COLUMN last_alert_at REAL")
+            c.execute("ALTER TABLE watches ADD COLUMN last_alert_price REAL")
+            # Start from the most recent alert already sent, so an upgrade doesn't re-alert straight away.
+            if c.execute("SELECT name FROM sqlite_master WHERE name = 'alerts'").fetchone():
+                c.execute("""UPDATE watches SET
+                    last_alert_at = (SELECT MAX(sent_at) FROM alerts a WHERE a.watch_id = watches.id),
+                    last_alert_price = (SELECT MIN(price) FROM alerts a WHERE a.watch_id = watches.id
+                        AND a.sent_at = (SELECT MAX(sent_at) FROM alerts b WHERE b.watch_id = watches.id))""")
         c.execute("""CREATE TABLE IF NOT EXISTS alerts (
             watch_id INTEGER, dep TEXT, ret TEXT, price REAL, level TEXT, sent_at REAL,
             PRIMARY KEY (watch_id, dep, ret))""")
@@ -92,6 +101,11 @@ def runs(watch_id: int, limit: int = 6) -> list[dict]:
 def set_snapshot(watch_id: int, snapshot: dict) -> None:
     with connect() as c:
         c.execute("UPDATE watches SET snapshot = ? WHERE id = ?", (json.dumps(snapshot), watch_id))
+
+
+def set_last_alert(watch_id: int, price: float) -> None:
+    with connect() as c:
+        c.execute("UPDATE watches SET last_alert_at = ?, last_alert_price = ? WHERE id = ?", (time.time(), price, watch_id))
 
 
 def set_sensitivity(watch_id: int, sensitivity: str) -> None:
@@ -154,6 +168,8 @@ def _watch(row) -> dict:
         "created_at": row["created_at"],
         "sensitivity": row["sensitivity"] if "sensitivity" in row.keys() else "deals",
         "snapshot": json.loads(row["snapshot"]) if "snapshot" in row.keys() and row["snapshot"] else None,
+        "last_alert_at": row["last_alert_at"] if "last_alert_at" in row.keys() else None,
+        "last_alert_price": row["last_alert_price"] if "last_alert_price" in row.keys() else None,
     }
 
 

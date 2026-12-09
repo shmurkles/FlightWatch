@@ -5,7 +5,10 @@ departure day with the previous check and sends, depending on the watch's sensit
   - "mega":  only MEGA deals (deal model) and new lows at least 15% under the previous low
   - "deals": new lows for the window, plus any day whose fare scores "great" or "mega"
   - "all":   the above, plus a digest of big moves (10%+ up or down) on the cheapest days
-The same day/price is never alerted twice unless it drops further.
+The same day/price is never alerted twice unless it drops further. On top of that, each watch
+sends at most one Discord message a day (ALERT_MIN_HOURS), and only when its cheapest alert-worthy
+fare is lower than the last alert (ALERT_MIN_DROP). Each check prices different dates, so without
+this the same ~price kept turning up on "new" dates and alerting every check.
 
 The trickle collector refreshes a few dates at a time for watched routes only, spread
 through the day, so history builds without bursts of traffic.
@@ -61,7 +64,7 @@ async def check_watch(w: dict, *, force: bool = True, send: bool = True) -> dict
     # 1) New low for the whole window.
     if new_low and prev_best is not None:
         drop = (prev_best - best_price) / prev_best
-        if sens != "mega" or drop >= 0.15:
+        if drop >= 0.02 and (sens != "mega" or drop >= 0.15):
             events.append((3, "new_low", best, f"New low for this watch, down {drop:.0%} from {prev_best:,.0f}"))
     # 2) Days that score as deals.
     want = {"mega"} if sens == "mega" else {"mega", "great"}
@@ -84,18 +87,19 @@ async def check_watch(w: dict, *, force: bool = True, send: bool = True) -> dict
             if old and abs(snap[day]["price"] - old) / old >= 0.10:
                 moves.append({"date": day, "old": old, "new": snap[day]["price"]})
 
+    held = _alert_gate(w, events)
     sent = []
-    if send and config.DISCORD_WEBHOOK_URL and (events or moves):
+    if send and config.DISCORD_WEBHOOK_URL and (events or moves) and not held:
         names = await tp.airlines()
-        embeds, seen = [], set()
-        for prio, kind, f, note in sorted(events, key=lambda e: (-e[0], e[2]["price"]))[:3]:
-            key = (f["departure_at"][:10], (f["return_at"] or "")[:10])
-            if key in seen:
-                continue
-            seen.add(key)
+        embeds = []
+        if events:   # one card: the cheapest fare worth alerting about
+            prio, kind, f, note = min(events, key=lambda e: (e[2]["price"], -e[0]))
+            others = len({e[2]["departure_at"][:10] for e in events} - {f["departure_at"][:10]})
             title = note or f"{w['name']}: {f['deal']['pct_below']:.0%} under the usual price for this date"
             if first_check:
                 title = "Found on the first check: " + title
+            if others:
+                title += f" (+{others} more cheap date{'s' if others > 1 else ''})"
             embeds.append(notify.fare_embed(title, f, names.get(f["airline"], ""),
                                             previous=prev_best if kind == "new_low" else None))
         if moves:
@@ -106,6 +110,7 @@ async def check_watch(w: dict, *, force: bool = True, send: bool = True) -> dict
                 db.mark_alerted(w["id"], f["departure_at"][:10], (f["return_at"] or "")[:10], f["price"],
                                 (f.get("deal") or {}).get("level") or kind)
             sent = [e["title"] for e in embeds]
+            db.set_last_alert(w["id"], min((e[2]["price"] for e in events), default=best_price or 0))
         except Exception as e:  # a Discord problem must never stop checks
             log.warning("Discord alert failed: %s", e)
     for prio, kind, f, note in events:
@@ -119,7 +124,9 @@ async def check_watch(w: dict, *, force: bool = True, send: bool = True) -> dict
     days_total = max((params.date_to - start).days + 1, 0)
     g = result["meta"].get("google") or {}
     if sent:
-        note = f"Sent {len(sent)} Discord alert{'s' if len(sent) > 1 else ''}"
+        note = "Sent a Discord alert"
+    elif held and (events or moves):
+        note = held
     elif events or moves:
         note = "Something changed, but Discord isn't set up" if not config.DISCORD_WEBHOOK_URL else "Discord send failed"
     elif not fares:
@@ -140,6 +147,21 @@ async def check_watch(w: dict, *, force: bool = True, send: bool = True) -> dict
                 "alerts_sent": len(sent), "note": note,
                 "best": _compact(best),
             }}
+
+
+def _alert_gate(w: dict, events: list) -> str | None:
+    """Why this check's alert is held back, or None to send it."""
+    last_at, last_price = w.get("last_alert_at"), w.get("last_alert_price")
+    if not last_at:
+        return None
+    hours = (time.time() - last_at) / 3600
+    if hours < config.ALERT_MIN_HOURS:
+        return f"Alert held: the last one went out {hours:.0f} h ago (max one a day)"
+    if events and last_price and hours < config.ALERT_RESET_DAYS * 24:
+        cheapest = min(e[2]["price"] for e in events)
+        if cheapest > last_price * (1 - config.ALERT_MIN_DROP):
+            return f"Alert held: cheapest deal ({cheapest:,.0f}) isn't lower than the last alert ({last_price:,.0f})"
+    return None
 
 
 def _merge_snapshot(old: dict, snap: dict) -> dict:
